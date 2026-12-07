@@ -9,6 +9,13 @@
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 
+    <!-- 本地通知（Android 13+ 需运行时授权）：每日饮水提醒、余额预警、接水完成与异常 -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+
+    <!-- 重启后重新排每日提醒闹钟；闹钟本身不会跨重启存活 -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
     <application
         android:name=".PureWaterApp"
         android:allowBackup="false"
@@ -41,6 +48,46 @@
             android:exported="false"
             android:theme="@android:style/Theme.Black.NoTitleBar" />
 
+        <!-- 每日饮水目标提醒闹钟（不对外暴露） -->
+        <receiver
+            android:name=".notify.ReminderReceiver"
+            android:exported="false" />
+
+        <!-- 开机 / 时区变化 / 覆盖安装后重排闹钟（系统广播，必须 exported） -->
+        <receiver
+            android:name=".notify.BootReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- 桌面小组件：只读快照 + 深链，不在后台发起接水 -->
+        <receiver
+            android:name=".widget.PureWaterWidgetReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/pure_water_widget_info" />
+        </receiver>
+
+        <!-- 下拉快捷设置磁贴：一键直达扫码接水 -->
+        <service
+            android:name=".notify.QuickPourTileService"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:label="@string/tile_quick_pour"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
 
     </application>
 

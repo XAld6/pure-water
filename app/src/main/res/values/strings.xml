@@ -1,3 +1,9 @@
 <resources>
     <string name="app_name">纯净饮水</string>
+    <string name="tile_quick_pour">扫码接水</string>
+    <string name="widget_description">余额、今日饮水进度与扫码入口</string>
+    <string name="shortcut_scan_short">扫码接水</string>
+    <string name="shortcut_scan_long">扫描饮水机二维码直接接水</string>
+    <string name="shortcut_balance_short">查看余额</string>
+    <string name="shortcut_balance_long">查看余额与今日饮水进度</string>
 </resources>

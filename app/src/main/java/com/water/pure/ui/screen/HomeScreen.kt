@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ErrorOutline
@@ -96,6 +97,7 @@ fun HomeScreen(
     onScan: () -> Unit,
     onManageDevice: (DeviceItem) -> Unit,
     onOpenGoalSheet: () -> Unit,
+    onOpenManualHydration: () -> Unit,
     onCancelPour: () -> Unit,
     onConfirmStopped: () -> Unit,
     onSettleSession: (PourSession) -> Unit,
@@ -260,6 +262,7 @@ fun HomeScreen(
                         today = today,
                         showWaterEstimate = state.showWaterEstimate,
                         onOpenGoal = onOpenGoalSheet,
+                        onOpenManual = onOpenManualHydration,
                         modifier = Modifier.padding(horizontal = 20.dp),
                     )
                 }
@@ -572,6 +575,7 @@ private fun TodayHydrationCard(
     today: HydrationInsights.TodayHydration,
     showWaterEstimate: Boolean,
     onOpenGoal: () -> Unit,
+    onOpenManual: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val apple = LocalAppleColors.current
@@ -627,15 +631,35 @@ private fun TodayHydrationCard(
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = if (today.todayCount > 0) {
-                        "今日实付 ¥%.2f · 共 ${today.todayCount} 次".format(Locale.ROOT, today.todaySpentYuan)
-                    } else {
-                        "点击调整每日目标与低余额提醒"
+                    text = when {
+                        today.todayCount > 0 ->
+                            "今日实付 ¥%.2f · 共 ${today.todayCount} 次".format(Locale.ROOT, today.todaySpentYuan)
+                        today.manualMl > 0 -> "今日手动记录 ${today.manualMl} mL"
+                        else -> "点击调整每日目标与低余额提醒"
                     },
                     style = MaterialTheme.typography.bodySmall.tabular(),
                     color = apple.labelTertiary,
                 )
             }
+
+            // 手动补水入口：点「+」记录饮水机之外的水，不影响圆环卡片原本的点击行为
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(apple.aqua.copy(alpha = if (apple.isDark) 0.24f else 0.14f))
+                    .clickable(onClick = onOpenManual),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Add,
+                    contentDescription = "手动补水",
+                    tint = apple.aqua,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+
+            Spacer(Modifier.width(6.dp))
 
             Icon(
                 imageVector = Icons.Rounded.ChevronRight,

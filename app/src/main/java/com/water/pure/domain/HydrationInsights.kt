@@ -3,6 +3,7 @@ package com.water.pure.domain
 import com.water.pure.data.BalanceData
 import com.water.pure.data.BillingValues
 import com.water.pure.data.DeviceItem
+import com.water.pure.data.ManualHydrationEntry
 import com.water.pure.data.OrderRecord
 import com.water.pure.data.SettingsStore
 import com.water.pure.data.Stats
@@ -25,8 +26,12 @@ object HydrationInsights {
     data class TodayHydration(
         val todayCount: Int,
         val todaySpentYuan: Double,
-        /** 今日已估算水量（mL）；若今天有订单但均缺少原价则为 null */
+        /** 今日已估算水量（mL，含手动补水）；机器与手动都没有任何数据时为 null */
         val todayEstimatedMl: Int?,
+        /** 其中由饮水机订单按水价反推的水量（mL）；今天没有可折算的订单时为 null */
+        val machineEstimatedMl: Int?,
+        /** 其中由用户手动记录的水量（mL） */
+        val manualMl: Int,
         val dailyGoalMl: Int,
         /** 圆环完成度 0f..1f（无水量数据时按次数提供温和进度兜底，或显式展示次数） */
         val progress: Float,
@@ -63,6 +68,7 @@ object HydrationInsights {
         normalRate: Double,
         hotRate: Double,
         dailyGoalMl: Int,
+        manualEntries: List<ManualHydrationEntry> = emptyList(),
         now: Long = System.currentTimeMillis(),
         zone: ZoneId = ZoneId.systemDefault(),
     ): TodayHydration {
@@ -73,10 +79,20 @@ object HydrationInsights {
             val rate = if (SettingsStore.isHotWater(record.goodsName)) hotRate else normalRate
             BillingValues.estimatedLiters(record.originPrice, rate)
         }
-        val estimatedMl = litersList.takeIf { it.isNotEmpty() }
+        val machineMl = litersList.takeIf { it.isNotEmpty() }
             ?.sum()
             ?.times(1000.0)
             ?.roundToInt()
+        // 手动补水只算今天的；历史记录只影响连续天数，不参与今日水量。
+        val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+        val manualMl = manualEntries
+            .filter { it.id > 0L && Instant.ofEpochMilli(it.id).atZone(zone).toLocalDate() == today }
+            .sumOf { it.milliliters }
+        val estimatedMl = when {
+            machineMl != null -> machineMl + manualMl
+            manualMl > 0 -> manualMl
+            else -> null
+        }
 
         val progress = when {
             estimatedMl != null -> (estimatedMl.toFloat() / safeGoal.toFloat()).coerceIn(0f, 1f)
@@ -84,11 +100,13 @@ object HydrationInsights {
             else -> 0f
         }
 
-        val streak = computeActiveStreakDays(records, now, zone)
+        val streak = computeActiveStreakDays(records, now, zone, manualEntries)
         return TodayHydration(
             todayCount = todayRecords.size,
             todaySpentYuan = spent,
             todayEstimatedMl = estimatedMl,
+            machineEstimatedMl = machineMl,
+            manualMl = manualMl,
             dailyGoalMl = safeGoal,
             progress = progress,
             goalReached = estimatedMl != null && estimatedMl >= safeGoal,
@@ -101,12 +119,18 @@ object HydrationInsights {
         records: List<OrderRecord>,
         now: Long = System.currentTimeMillis(),
         zone: ZoneId = ZoneId.systemDefault(),
+        manualEntries: List<ManualHydrationEntry> = emptyList(),
     ): Int {
-        val activeDates = records
+        val activeDates = HashSet<LocalDate>()
+        records
             .asSequence()
             .filter { !it.timeUnknown && it.completedAt > 0L }
-            .map { Instant.ofEpochMilli(it.completedAt).atZone(zone).toLocalDate() }
-            .toHashSet()
+            .mapTo(activeDates) { Instant.ofEpochMilli(it.completedAt).atZone(zone).toLocalDate() }
+        // 手动补水同样算「今天喝过水」，否则只喝瓶装水的日子会被误判为断签。
+        manualEntries
+            .asSequence()
+            .filter { it.id > 0L }
+            .mapTo(activeDates) { Instant.ofEpochMilli(it.id).atZone(zone).toLocalDate() }
         if (activeDates.isEmpty()) return 0
 
         val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()

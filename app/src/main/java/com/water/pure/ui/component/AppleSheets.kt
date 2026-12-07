@@ -51,6 +51,8 @@ import androidx.compose.ui.unit.dp
 import com.water.pure.data.BalanceData
 import com.water.pure.data.BillingValues
 import com.water.pure.data.DeviceItem
+import com.water.pure.data.ManualHydrationEntry
+import com.water.pure.data.ManualHydrationStore
 import com.water.pure.data.OrderRecord
 import com.water.pure.data.ReleaseUpdate
 import com.water.pure.data.SettingsStore
@@ -789,6 +791,150 @@ fun UpdateAvailableSheet(
                     height = 44.dp,
                 )
             }
+        }
+    }
+}
+
+/**
+ * 手动补水底部抽屉：记录饮水机之外的饮水（瓶装水、宿舍水壶等）。
+ *
+ * 只写本机，不产生订单、不触碰任何资金接口；写盘失败时如实提示，不假装已记录。
+ */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun ManualHydrationSheet(
+    todayMl: Int?,
+    manualMl: Int,
+    goalMl: Int,
+    entriesToday: List<ManualHydrationEntry>,
+    onAdd: (Int) -> Unit,
+    onRemove: (Long) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val apple = LocalAppleColors.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = apple.canvas,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        dragHandle = { BottomSheetDefaults.DragHandle(color = apple.separator) },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 26.dp),
+        ) {
+            AppleSheetHeader(
+                title = "手动补水",
+                subtitle = "瓶装水、宿舍水壶等饮水机之外的水也计入今日进度",
+                onClose = onDismiss,
+            )
+
+            AppleInsetGroup {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "今日进度",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = apple.labelPrimary,
+                        )
+                        Text(
+                            text = if (todayMl != null) "$todayMl / $goalMl mL" else "尚无记录",
+                            style = MaterialTheme.typography.titleSmall.tabular(),
+                            color = apple.aqua,
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = if (manualMl > 0) "其中手动记录 $manualMl mL" else "还没有手动记录",
+                        style = MaterialTheme.typography.bodySmall.tabular(),
+                        color = apple.labelSecondary,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        ManualHydrationStore.PRESET_ML.forEach { preset ->
+                            PresetChip(
+                                label = "+$preset mL",
+                                selected = false,
+                                accent = apple.aqua,
+                                onClick = { onAdd(preset) },
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (entriesToday.isNotEmpty()) {
+                Spacer(Modifier.height(14.dp))
+                AppleInsetGroup {
+                    Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                        entriesToday.forEachIndexed { index, entry ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.WaterDrop,
+                                    contentDescription = null,
+                                    tint = apple.aqua,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    text = "${entry.milliliters} mL",
+                                    style = MaterialTheme.typography.bodyLarge.tabular(),
+                                    color = apple.labelPrimary,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Text(
+                                    text = DateFormats.formatClock(entry.id),
+                                    style = MaterialTheme.typography.bodyMedium.tabular(),
+                                    color = apple.labelSecondary,
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { onRemove(entry.id) }
+                                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DeleteOutline,
+                                        contentDescription = "删除这条记录",
+                                        tint = apple.red,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                            if (index < entriesToday.lastIndex) {
+                                AppleDivider(startIndent = 44.dp)
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(18.dp))
+
+            ApplePrimaryButton(
+                text = "完成",
+                onClick = onDismiss,
+                modifier = Modifier.fillMaxWidth(),
+                height = 48.dp,
+            )
         }
     }
 }

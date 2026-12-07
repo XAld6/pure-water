@@ -26,6 +26,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Autorenew
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ConfirmationNumber
 import androidx.compose.material.icons.rounded.CreditCard
@@ -36,18 +37,23 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.TrackChanges
 import androidx.compose.material.icons.rounded.WaterDrop
+import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -63,6 +69,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.water.pure.BuildConfig
+import com.water.pure.data.SettingsStore
 import com.water.pure.ui.UiState
 import com.water.pure.ui.designsystem.AppleDivider
 import com.water.pure.ui.designsystem.AppleIconBadge
@@ -83,6 +90,7 @@ import java.util.Locale
 @Composable
 fun SettingsScreen(
     state: UiState,
+    modifier: Modifier = Modifier,
     onPhoneChange: (String) -> Unit,
     onCodeChange: (String) -> Unit,
     onSendCode: () -> Unit,
@@ -99,12 +107,19 @@ fun SettingsScreen(
     onCheckUpdate: () -> Unit,
     onExportCsv: () -> Unit,
     onClearOrders: () -> Unit,
-    modifier: Modifier = Modifier,
+    notificationsAllowed: Boolean = true,
+    onNotifyDailyReminderChange: (Boolean) -> Unit = {},
+    onReminderTimeChange: (Int) -> Unit = {},
+    onNotifyLowBalanceChange: (Boolean) -> Unit = {},
+    onNotifyPourAlertsChange: (Boolean) -> Unit = {},
+    onOpenNotificationSettings: () -> Unit = {},
+    onOpenDiagnostics: () -> Unit = {},
 ) {
     val apple = LocalAppleColors.current
     var confirmLogout by remember { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
     var privacyExpanded by remember { mutableStateOf(false) }
+    var showTimePicker by remember { mutableStateOf(false) }
     var normalText by remember { mutableStateOf(formatPriceText(state.normalPrice)) }
     var hotText by remember { mutableStateOf(formatPriceText(state.hotPrice)) }
 
@@ -254,7 +269,74 @@ fun SettingsScreen(
             }
         }
 
-        // 3. 支付与授权
+        // 3. 通知提醒
+        item(key = "notification_group") {
+            Column(modifier = Modifier.padding(horizontal = 20.dp)) {
+                AppleSectionHeader("通知")
+                Spacer(Modifier.height(4.dp))
+                AppleInsetGroup {
+                    if (!notificationsAllowed) {
+                        SettingsNavRow(
+                            icon = Icons.Rounded.NotificationsActive,
+                            badgeColor = apple.red,
+                            title = "系统未允许通知",
+                            titleColor = apple.red,
+                            trailingText = "去开启",
+                            onClick = onOpenNotificationSettings,
+                        )
+                        AppleDivider(startIndent = 58.dp)
+                    }
+                    SettingsSwitchRow(
+                        icon = Icons.Rounded.NotificationsActive,
+                        badgeColor = apple.orange,
+                        title = "每日饮水目标提醒",
+                        subtitle = "到点提醒，达标当天不再打扰",
+                        checked = state.notifyDailyReminder,
+                        onCheckedChange = onNotifyDailyReminderChange,
+                    )
+                    AnimatedVisibility(visible = state.notifyDailyReminder) {
+                        SettingsNavRow(
+                            icon = Icons.Rounded.Schedule,
+                            badgeColor = apple.orange,
+                            title = "提醒时刻",
+                            trailingText = SettingsStore.formatMinuteOfDay(state.reminderMinuteOfDay),
+                            onClick = { showTimePicker = true },
+                        )
+                    }
+                    AppleDivider(startIndent = 58.dp)
+                    SettingsSwitchRow(
+                        icon = Icons.Rounded.CreditCard,
+                        badgeColor = apple.red,
+                        title = "余额跌破预警线提醒",
+                        subtitle = "每次接水结算后核对余额，间隔至少 12 小时",
+                        checked = state.notifyLowBalance,
+                        onCheckedChange = onNotifyLowBalanceChange,
+                    )
+                    AppleDivider(startIndent = 58.dp)
+                    SettingsSwitchRow(
+                        icon = Icons.Rounded.WaterDrop,
+                        badgeColor = apple.aqua,
+                        title = "接水完成与异常提醒",
+                        subtitle = "接好水时震动提醒；接水中断或结算不明时提醒回机旁核对",
+                        checked = state.notifyPourAlerts,
+                        onCheckedChange = onNotifyPourAlertsChange,
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = if (notificationsAllowed) {
+                        "通知只在本机生成，不经过任何服务器。"
+                    } else {
+                        "开启任一开关后需要授予系统通知权限；未授权时开关会记住你的选择但不会推送。"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = apple.labelTertiary,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
+            }
+        }
+
+        // 4. 支付与授权
         item(key = "payment_group") {
             Column(modifier = Modifier.padding(horizontal = 20.dp)) {
                 AppleSectionHeader("支付与授权")
@@ -340,6 +422,14 @@ fun SettingsScreen(
                         onClick = { confirmClear = true },
                     )
                     AppleDivider(startIndent = 58.dp)
+                    SettingsNavRow(
+                        icon = Icons.Rounded.BugReport,
+                        badgeColor = apple.indigo,
+                        title = "诊断信息",
+                        trailingText = "协议 / 会话 / 错误码",
+                        onClick = onOpenDiagnostics,
+                    )
+                    AppleDivider(startIndent = 58.dp)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -386,6 +476,7 @@ fun SettingsScreen(
                             PrivacyItem(Icons.Rounded.Shield, "硬件级密钥保护", "凭证采用 Android Keystore AES-GCM 加密，不落入系统日志。")
                             PrivacyItem(Icons.Rounded.Public, "透明的直连边界", "饮水与账号接口仅直连 userapi.qiekj.com；版本更新仅向 Gitee 公开仓库查询发布信息，不上传任何账号或设备数据，且可随时关闭。")
                             PrivacyItem(Icons.Rounded.WaterDrop, "零定位零开屏", "不申请定位权限、不上传经纬度，无开屏与支付后跳转广告。")
+                            PrivacyItem(Icons.Rounded.Widgets, "小组件带来的三项权限", "桌面小组件由 Glance 驱动，其渲染会话运行在 AndroidX WorkManager 上，因此系统清单会多出 WAKE_LOCK、ACCESS_NETWORK_STATE、FOREGROUND_SERVICE；它们只用于小组件渲染，不用于后台接水，也不上传任何数据。")
                         }
                     }
                 }
@@ -438,6 +529,17 @@ fun SettingsScreen(
                     .padding(horizontal = 24.dp, vertical = 8.dp),
             )
         }
+    }
+
+    if (showTimePicker) {
+        ReminderTimeDialog(
+            initialMinuteOfDay = state.reminderMinuteOfDay,
+            onConfirm = { minuteOfDay ->
+                showTimePicker = false
+                onReminderTimeChange(minuteOfDay)
+            },
+            onDismiss = { showTimePicker = false },
+        )
     }
 
     if (confirmLogout) {
@@ -644,3 +746,57 @@ private fun PriceField(
 
 private fun formatPriceText(value: Double): String =
     BigDecimal.valueOf(value).stripTrailingZeros().toPlainString()
+
+/**
+ * 每日提醒时刻选择器：24 小时制，任意时刻可选。
+ *
+ * 【为什么不保留预设档位】提醒时刻取决于作息（有人 6 点起床喝水，有人 23 点还在赶论文），
+ * 四个固定档位覆盖不了；这里用系统时间选择器，选完立即重排闹钟。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ReminderTimeDialog(
+    initialMinuteOfDay: Int,
+    onConfirm: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val apple = LocalAppleColors.current
+    val safe = initialMinuteOfDay.coerceIn(0, 24 * 60 - 1)
+    val pickerState = rememberTimePickerState(
+        initialHour = safe / 60,
+        initialMinute = safe % 60,
+        is24Hour = true,
+    )
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(24.dp),
+        containerColor = apple.card,
+        title = { Text("选择提醒时刻", color = apple.labelPrimary) },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                TimePicker(state = pickerState)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "每天 %s 提醒；当天已达标则不打扰".format(
+                        Locale.ROOT,
+                        SettingsStore.formatMinuteOfDay(pickerState.hour * 60 + pickerState.minute),
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = apple.labelSecondary,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(pickerState.hour * 60 + pickerState.minute) }) {
+                Text("确定", color = apple.accent, fontWeight = FontWeight.SemiBold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消", color = apple.accent) }
+        },
+    )
+}

@@ -11,7 +11,7 @@ data class ApiEnvelope<T>(
 ) {
     fun ensureSuccess() {
         if (code == CODE_NOT_LOGIN) throw AppError.SessionExpired
-        if (!isSuccess) throw AppError.Business(errorText())
+        if (!isSuccess) throw AppError.Business(errorText(), code)
     }
 
     fun requireData(): T {

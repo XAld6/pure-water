@@ -1,11 +1,14 @@
 package com.water.pure
 
+import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.graphics.Color as AndroidColor
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -53,6 +56,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -61,15 +65,28 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import androidx.core.content.pm.ShortcutManagerCompat
+import androidx.core.net.toUri
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.water.pure.data.AppUpdateChecker
+import com.water.pure.data.DiagnosticsReport
+import com.water.pure.notify.HydrationReminderScheduler
+import com.water.pure.notify.AndroidHydrationNotifier
+import com.water.pure.notify.AppShortcuts
+import com.water.pure.notify.NotificationCenter
+import com.water.pure.notify.ReminderRunner
+import com.water.pure.widget.AndroidWidgetPublisher
 import com.water.pure.data.OrderRecord
 import com.water.pure.ui.MainViewModel
 import com.water.pure.ui.Tab
 import com.water.pure.ui.UiEvent
 import com.water.pure.ui.component.DeviceManageSheet
 import com.water.pure.ui.component.HydrationGoalSheet
+import com.water.pure.ui.component.ManualHydrationSheet
 import com.water.pure.ui.component.OrderDetailSheet
 import com.water.pure.ui.component.PourConfirmSheet
 import com.water.pure.ui.component.UpdateAvailableSheet
@@ -78,6 +95,7 @@ import com.water.pure.ui.designsystem.AppleFloatingTabBar
 import com.water.pure.ui.designsystem.ApplePrimaryButton
 import com.water.pure.ui.designsystem.AppleTabItem
 import com.water.pure.ui.designsystem.LivePouringBanner
+import com.water.pure.ui.screen.DiagnosticsScreen
 import com.water.pure.ui.screen.HomeScreen
 import com.water.pure.ui.screen.ScanScreen
 import com.water.pure.ui.screen.SettingsScreen
@@ -94,8 +112,12 @@ import java.util.Locale
 
 class MainActivity : ComponentActivity() {
 
+    /** 来自桌面小组件 / 快捷方式 / 磁贴 / 通知的待处理动作 */
+    private var pendingAction by mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pendingAction = intent?.getStringExtra(EXTRA_ACTION)
 
         val lastCrash = CrashGuard.readCrash(this)
         if (lastCrash != null) {
@@ -112,11 +134,28 @@ class MainActivity : ComponentActivity() {
 
         runCatching { enableEdgeToEdge() }
 
+        // 通知渠道、每日提醒闹钟与长按图标快捷方式：重启或覆盖安装后需要重新排，幂等
+        runCatching {
+            val app = PureWaterApp.from(this)
+            NotificationCenter.ensureChannels(this)
+            HydrationReminderScheduler.schedule(this, app.settings)
+            AppShortcuts.refresh(this)
+        }
+
         try {
             setContent {
                 val app = PureWaterApp.from(this)
                 val vm: MainViewModel = viewModel(
-                    factory = MainViewModel.Factory(app.repository, app.settings, app.updateChecker),
+                    factory = MainViewModel.Factory(
+                        app.repository,
+                        app.settings,
+                        app.updateChecker,
+                        app.manualHydration,
+                        app.accountScope,
+                        AndroidHydrationNotifier(this, app.settings),
+                        AndroidWidgetPublisher(this),
+                        app.diagnostics,
+                    ),
                 )
                 val state by vm.state.collectAsStateWithLifecycle()
 
@@ -144,7 +183,11 @@ class MainActivity : ComponentActivity() {
                 }
 
                 PureWaterTheme(themeMode = themeMode) {
-                    MainApp(vm = vm)
+                    MainApp(
+                        vm = vm,
+                        pendingAction = pendingAction,
+                        onActionConsumed = { pendingAction = null },
+                    )
                 }
             }
         } catch (e: Throwable) {
@@ -155,10 +198,28 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        pendingAction = intent.getStringExtra(EXTRA_ACTION)
+    }
+
+    companion object {
+        const val EXTRA_ACTION = "com.water.pure.extra.ACTION"
+        const val ACTION_HOME = "home"
+        const val ACTION_SCAN = "scan"
+        const val ACTION_BALANCE = "balance"
+        const val ACTION_MANUAL = "manual"
+    }
 }
 
 @Composable
-private fun MainApp(vm: MainViewModel) {
+private fun MainApp(
+    vm: MainViewModel,
+    pendingAction: String?,
+    onActionConsumed: () -> Unit,
+) {
     val apple = LocalAppleColors.current
     val state by vm.state.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -168,6 +229,8 @@ private fun MainApp(vm: MainViewModel) {
     var scanning by rememberSaveable { mutableStateOf(false) }
     var selectedOrder by remember { mutableStateOf<OrderRecord?>(null) }
     var showGoalSheet by remember { mutableStateOf(false) }
+    var showManualSheet by remember { mutableStateOf(false) }
+    var showDiagnostics by remember { mutableStateOf(false) }
 
     // Android 原生 SAF 导出 UTF-8 BOM CSV 文件（无需存储权限）
     val csvExportLauncher = rememberLauncherForActivityResult(
@@ -214,11 +277,80 @@ private fun MainApp(vm: MainViewModel) {
             return
         }
         runCatching {
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+            val intent = Intent(Intent.ACTION_VIEW, url.toUri())
             context.startActivity(intent)
         }.onFailure {
             showToast("未能打开浏览器，请手动前往 Gitee Releases 下载")
         }
+    }
+
+    var notificationsAllowed by remember { mutableStateOf(NotificationCenter.canPost(context)) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    // 从系统设置里改完通知权限回来时，同步一次开关状态
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                notificationsAllowed = NotificationCenter.canPost(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted -> notificationsAllowed = granted }
+
+    fun openNotificationSettings() {
+        runCatching {
+            val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            } else {
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                    .setData("package:${context.packageName}".toUri())
+            }
+            context.startActivity(intent)
+        }.onFailure { showToast("无法打开系统通知设置，请手动在系统设置中开启") }
+    }
+
+    /** 上报快捷方式使用次数：启动器据此决定长按菜单里显示哪些入口。 */
+    fun reportShortcutUsed(id: String) {
+        runCatching { ShortcutManagerCompat.reportShortcutUsed(context, id) }
+    }
+
+    fun requestNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            openNotificationSettings()
+        }
+    }
+
+    /** 开启提醒时顺带申请权限；未授权时开关仍会记住用户的选择，但设置页会提示去授权。 */
+    fun onNotificationToggle(enabled: Boolean, apply: (Boolean) -> Unit) {
+        apply(enabled)
+        if (enabled && !NotificationCenter.canPost(context)) requestNotificationPermission()
+        runCatching { ReminderRunner.reschedule(context) }
+    }
+
+    LaunchedEffect(pendingAction, state.authChecking, state.loggedIn) {
+        val action = pendingAction ?: return@LaunchedEffect
+        if (state.authChecking) return@LaunchedEffect
+        when (action) {
+            MainActivity.ACTION_SCAN -> {
+                reportShortcutUsed(action)
+                if (state.loggedIn) scanning = true else vm.selectTab(Tab.Settings)
+            }
+            MainActivity.ACTION_MANUAL -> if (state.loggedIn) showManualSheet = true else vm.selectTab(Tab.Settings)
+            MainActivity.ACTION_BALANCE, MainActivity.ACTION_HOME -> {
+                reportShortcutUsed(action)
+                if (state.loggedIn) vm.selectTab(Tab.Home)
+            }
+            else -> Unit
+        }
+        onActionConsumed()
     }
 
     LaunchedEffect(vm) {
@@ -290,6 +422,20 @@ private fun MainApp(vm: MainViewModel) {
         )
     }
 
+    // 手动补水底部抽屉
+    if (showManualSheet) {
+        val today = state.todayHydration
+        ManualHydrationSheet(
+            todayMl = today?.todayEstimatedMl,
+            manualMl = today?.manualMl ?: 0,
+            goalMl = state.dailyGoalMl,
+            entriesToday = state.manualEntriesToday,
+            onAdd = vm::addManualHydration,
+            onRemove = vm::removeManualHydration,
+            onDismiss = { showManualSheet = false },
+        )
+    }
+
     // 软件更新底部抽屉
     val updateForSheet = state.availableUpdate
     if (state.showUpdateSheet && updateForSheet != null) {
@@ -307,6 +453,26 @@ private fun MainApp(vm: MainViewModel) {
             onIgnoreVersion = vm::ignoreCurrentUpdate,
             onDismiss = vm::closeUpdateSheet,
         )
+    }
+
+    if (showDiagnostics) {
+        val report = remember(state, notificationsAllowed) {
+            vm.buildDiagnosticsReport(notificationsAllowed)
+        }
+        DiagnosticsScreen(
+            report = report,
+            onCopy = { text ->
+                val clipboard = context.getSystemService(ClipboardManager::class.java)
+                clipboard?.setPrimaryClip(ClipData.newPlainText("诊断信息", text))
+                showToast("已复制诊断信息")
+            },
+            onClear = {
+                vm.clearDiagnostics()
+                showDiagnostics = false
+            },
+            onClose = { showDiagnostics = false },
+        )
+        return
     }
 
     if (scanning) {
@@ -349,6 +515,7 @@ private fun MainApp(vm: MainViewModel) {
                     onScan = { scanning = true },
                     onManageDevice = vm::openDeviceSheet,
                     onOpenGoalSheet = { showGoalSheet = true },
+                    onOpenManualHydration = { showManualSheet = true },
                     onCancelPour = vm::cancelPour,
                     onConfirmStopped = vm::confirmStopped,
                     onSettleSession = vm::settleSession,
@@ -386,6 +553,22 @@ private fun MainApp(vm: MainViewModel) {
                     onAfterPayConsentChange = vm::setAfterPayConsent,
                     onUsePointsChange = vm::setUsePoints,
                     onAutoCheckUpdateChange = vm::setAutoCheckUpdate,
+                    notificationsAllowed = notificationsAllowed,
+                    onNotifyDailyReminderChange = { enabled ->
+                        onNotificationToggle(enabled, vm::setNotifyDailyReminder)
+                    },
+                    onReminderTimeChange = { minute ->
+                        vm.setReminderMinuteOfDay(minute)
+                        runCatching { ReminderRunner.reschedule(context) }
+                    },
+                    onNotifyLowBalanceChange = { enabled ->
+                        onNotificationToggle(enabled, vm::setNotifyLowBalance)
+                    },
+                    onNotifyPourAlertsChange = { enabled ->
+                        onNotificationToggle(enabled, vm::setNotifyPourAlerts)
+                    },
+                    onOpenNotificationSettings = ::openNotificationSettings,
+                    onOpenDiagnostics = { showDiagnostics = true },
                     onCheckUpdate = vm::checkForUpdates,
                     onExportCsv = {
                         val stamp = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyyMMdd", Locale.ROOT))

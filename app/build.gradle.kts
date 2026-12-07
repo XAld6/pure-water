@@ -28,8 +28,9 @@ android {
         // 适配 Android 16：targetSdk 36 避免旧行为兼容模式导致的启动崩溃
         targetSdk = 36
         // 2.3.0：Gitee Releases 版本自动检测更新、软件更新抽屉与安全域名校验
-        versionCode = 13
-        versionName = "2.3.0"
+        // 2.4.0：本地通知、桌面小组件、手动补水、诊断信息、快捷方式与磁贴
+        versionCode = 14
+        versionName = "2.4.0"
     }
 
     signingConfigs {
@@ -145,6 +146,9 @@ dependencies {
     // R8 混淆后元数据被破坏会在 Application 初始化阶段崩溃（黑屏闪退）。
     implementation("com.squareup.retrofit2:converter-gson:2.11.0")
     implementation("com.google.code.gson:gson:2.11.0")
+
+    // 桌面小组件（Glance）：只渲染本机快照，不发起网络请求
+    implementation("androidx.glance:glance-appwidget:1.1.1")
 
     // 扫码（ZXing：镜像源中 CameraX/ML Kit 不可用，ZXing 体积更小且已验证）
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")

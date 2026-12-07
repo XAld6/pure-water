@@ -585,5 +585,12 @@ sealed class AppError(message: String) : Exception(message) {
     object AuthRequired : AppError("请先登录")
     object SessionExpired : AppError("登录已过期，请重新登录")
     class Network(message: String) : AppError(message)
-    class Business(message: String) : AppError(message)
+
+    /**
+     * 服务端业务失败。
+     *
+     * [code] 是服务端返回的业务码（如 2 = 未登录），诊断页据此展示「最近错误码」，
+     * 方便用户反馈时一次性给出可定位的信息；本地构造的失败没有码。
+     */
+    class Business(message: String, val code: Int? = null) : AppError(message)
 }

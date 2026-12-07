@@ -2,6 +2,7 @@ package com.water.pure.domain
 
 import com.water.pure.data.BalanceData
 import com.water.pure.data.DeviceItem
+import com.water.pure.data.ManualHydrationEntry
 import com.water.pure.data.OrderRecord
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -146,5 +147,58 @@ class HydrationInsightsTest {
         val habit = HydrationInsights.computeHabit(listOf(order("1", millis(2026, 6, 18, 20, 0))), now, zone)
         assertNull(habit.monthDeltaYuan)
         assertNull(habit.peakPeriodLabel)
+    }
+
+    @Test fun manualEntriesAddToTodayVolumeAndReachGoal() {
+        val now = millis(2026, 6, 15, 20, 0)
+        val records = listOf(order("1", millis(2026, 6, 15, 9, 0), pay = "0.20", origin = "0.20")) // 1.0 L
+        val manual = listOf(
+            ManualHydrationEntry(millis(2026, 6, 15, 12, 0), 250),
+            ManualHydrationEntry(millis(2026, 6, 15, 13, 0), 350),
+            ManualHydrationEntry(millis(2026, 6, 14, 13, 0), 500), // 昨天：不计入今日水量
+        )
+
+        val today = HydrationInsights.computeToday(
+            records = records,
+            normalRate = 0.20,
+            hotRate = 0.30,
+            dailyGoalMl = 1500,
+            manualEntries = manual,
+            now = now,
+            zone = zone,
+        )
+
+        assertEquals(1000, today.machineEstimatedMl)
+        assertEquals(600, today.manualMl)
+        assertEquals(1600, today.todayEstimatedMl)
+        assertEquals(1.0f, today.progress, 1e-6f)
+        assertTrue(today.goalReached)
+        assertEquals(1, today.todayCount)
+    }
+
+    @Test fun manualOnlyDayStillCountsForProgressAndStreak() {
+        val now = millis(2026, 6, 15, 20, 0)
+        val manual = listOf(
+            ManualHydrationEntry(millis(2026, 6, 15, 8, 0), 250),
+            ManualHydrationEntry(millis(2026, 6, 14, 8, 0), 250),
+            ManualHydrationEntry(millis(2026, 6, 13, 8, 0), 250),
+        )
+
+        val today = HydrationInsights.computeToday(
+            records = emptyList(),
+            normalRate = 0.20,
+            hotRate = 0.30,
+            dailyGoalMl = 1000,
+            manualEntries = manual,
+            now = now,
+            zone = zone,
+        )
+
+        assertNull(today.machineEstimatedMl)
+        assertEquals(250, today.todayEstimatedMl)
+        assertEquals(0.25f, today.progress, 1e-6f)
+        assertFalse(today.goalReached)
+        assertEquals(3, today.activeStreakDays)
+        assertEquals(3, HydrationInsights.computeActiveStreakDays(emptyList(), now, zone, manual))
     }
 }

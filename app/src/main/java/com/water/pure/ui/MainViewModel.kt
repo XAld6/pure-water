@@ -6,8 +6,14 @@ import androidx.lifecycle.viewModelScope
 import com.water.pure.BuildConfig
 import com.water.pure.data.AppError
 import com.water.pure.data.AppUpdateChecker
+import com.water.pure.data.ApiConfig
 import com.water.pure.data.BalanceData
+import com.water.pure.data.DiagnosticsLog
+import com.water.pure.data.DiagnosticsRedactor
+import com.water.pure.data.DiagnosticsReport
 import com.water.pure.data.DeviceItem
+import com.water.pure.data.ManualHydrationEntry
+import com.water.pure.data.ManualHydrationStore
 import com.water.pure.data.OrderRecord
 import com.water.pure.data.PourResult
 import com.water.pure.data.PourSession
@@ -15,11 +21,16 @@ import com.water.pure.data.PourStep
 import com.water.pure.data.ReleaseUpdate
 import com.water.pure.data.SettingsStore
 import com.water.pure.data.Stats
+import com.water.pure.data.TokenStore
 import com.water.pure.data.UpdateCheckResult
 import com.water.pure.data.WaterRepository
 import com.water.pure.domain.HydrationInsights
 import com.water.pure.domain.OrderExport
 import com.water.pure.domain.OrderFilter
+import com.water.pure.notify.HydrationNotifier
+import com.water.pure.notify.NotificationPolicy
+import com.water.pure.widget.WidgetPublisher
+import com.water.pure.widget.WidgetSnapshot
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -35,6 +46,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.Instant
+import java.time.ZoneId
 
 /** 底部导航页签 */
 enum class Tab { Home, Stats, Settings }
@@ -98,6 +111,8 @@ data class UiState(
     val deviceStats: List<Stats.DeviceStat> = emptyList(),
     val weekTrend: List<Stats.DayStat> = emptyList(),
     val todayHydration: HydrationInsights.TodayHydration? = null,
+    /** 今日的手动补水记录（按时间倒序），用于手动补水抽屉 */
+    val manualEntriesToday: List<ManualHydrationEntry> = emptyList(),
     val balanceForecast: HydrationInsights.BalanceForecast? = null,
     val deviceUsage: Map<String, HydrationInsights.DeviceUsage> = emptyMap(),
     val habitSummary: HydrationInsights.HabitSummary? = null,
@@ -110,6 +125,10 @@ data class UiState(
     val afterPayConsented: Boolean = false,
     val usePoints: Boolean = true,
     val autoCheckUpdate: Boolean = true,
+    val notifyDailyReminder: Boolean = false,
+    val notifyLowBalance: Boolean = false,
+    val notifyPourAlerts: Boolean = false,
+    val reminderMinuteOfDay: Int = SettingsStore.DEFAULT_REMINDER_MINUTE_OF_DAY,
     val checkingUpdate: Boolean = false,
     val availableUpdate: ReleaseUpdate? = null,
     val showUpdateBanner: Boolean = false,
@@ -122,6 +141,11 @@ class MainViewModel(
     private val repo: WaterRepository,
     private val settings: SettingsStore,
     private val updateChecker: AppUpdateChecker = AppUpdateChecker(),
+    private val manualStore: ManualHydrationStore? = null,
+    private val accountScope: () -> String = { TokenStore.LEGACY_SCOPE },
+    private val notifier: HydrationNotifier? = null,
+    private val widgetPublisher: WidgetPublisher? = null,
+    private val diagnostics: DiagnosticsLog? = null,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(
@@ -135,6 +159,10 @@ class MainViewModel(
             themeMode = settings.themeMode,
             usePoints = settings.usePoints,
             autoCheckUpdate = settings.autoCheckUpdate,
+            notifyDailyReminder = settings.notifyDailyReminder,
+            notifyLowBalance = settings.notifyLowBalance,
+            notifyPourAlerts = settings.notifyPourAlerts,
+            reminderMinuteOfDay = settings.reminderMinuteOfDay,
         ),
     )
     val state: StateFlow<UiState> = _state.asStateFlow()
@@ -143,6 +171,7 @@ class MainViewModel(
     val events: SharedFlow<UiEvent> = _events.asSharedFlow()
 
     private var recentDevices: List<DeviceItem> = emptyList()
+    private var manualEntries: List<ManualHydrationEntry> = emptyList()
     private var accountJob = SupervisorJob(viewModelScope.coroutineContext[Job])
     private var stopConfirmation: CompletableDeferred<Unit>? = null
     private var pourJob: Job? = null
@@ -266,6 +295,7 @@ class MainViewModel(
         accountJob = SupervisorJob(viewModelScope.coroutineContext[Job])
         smsCountdownJob = null
         recentDevices = emptyList()
+        manualEntries = emptyList()
         _state.update {
             UiState(
                 tab = Tab.Settings,
@@ -277,6 +307,10 @@ class MainViewModel(
                 themeMode = it.themeMode,
                 usePoints = it.usePoints,
                 autoCheckUpdate = it.autoCheckUpdate,
+                notifyDailyReminder = it.notifyDailyReminder,
+                notifyLowBalance = it.notifyLowBalance,
+                notifyPourAlerts = it.notifyPourAlerts,
+                reminderMinuteOfDay = it.reminderMinuteOfDay,
                 availableUpdate = it.availableUpdate,
                 showUpdateBanner = it.showUpdateBanner,
             )
@@ -307,7 +341,7 @@ class MainViewModel(
         }
     }
 
-    fun refreshBalance() = launch {
+    fun refreshBalance(afterSettlement: Boolean = false) = launch {
         if (!state.value.loggedIn || state.value.loadingBalance) return@launch
         _state.update { it.copy(loadingBalance = true) }
         try {
@@ -320,6 +354,8 @@ class MainViewModel(
                 )
             }
             recomputeBalanceForecast()
+            publishWidgetSnapshot()
+            if (afterSettlement) maybeNotifyLowBalance()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -431,7 +467,8 @@ class MainViewModel(
                     },
                 )
                 refreshOrdersAndSessions { it.copy(pouring = null, lastResult = result) }
-                refreshBalance()
+                refreshBalance(afterSettlement = true)
+                notifyPourCompleted(result)
                 emit(
                     UiEvent.Message(
                         if (result.autoConfirmed) "未等到确认，已自动完成结算" else "接水完成，账单已保存",
@@ -442,6 +479,7 @@ class MainViewModel(
             } catch (e: Exception) {
                 _state.update { it.copy(pouring = null) }
                 refreshSessions()
+                notifyPourAbnormal(deviceName, e)
                 handleSessionError(e)
             }
         }
@@ -509,12 +547,14 @@ class MainViewModel(
         try {
             val result = repo.settleSession(session)
             refreshOrdersAndSessions { it.copy(lastResult = result) }
-            refreshBalance()
+            refreshBalance(afterSettlement = true)
+            notifyPourCompleted(result)
             emit(UiEvent.Message("账单已保存"))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             refreshSessions()
+            notifyPourAbnormal(session.deviceName, e)
             handleSessionError(e)
         } finally {
             _state.update { it.copy(settlingSessionId = null) }
@@ -713,6 +753,7 @@ class MainViewModel(
             normalRate = s.normalPrice,
             hotRate = s.hotPrice,
             dailyGoalMl = s.dailyGoalMl,
+            manualEntries = manualEntries,
         )
         val forecast = HydrationInsights.computeBalanceForecast(
             balance = s.balance,
@@ -734,9 +775,33 @@ class MainViewModel(
                     hotRate = it.hotPrice,
                 ),
                 todayHydration = todayHydration,
+                manualEntriesToday = manualEntriesToday(),
                 balanceForecast = forecast,
                 deviceUsage = usageMap,
                 habitSummary = habit,
+            )
+        }
+        publishWidgetSnapshot()
+    }
+
+    /** 把当前余额与今日进度写成小组件快照（只写本机，不发网络请求）。 */
+    private fun publishWidgetSnapshot() {
+        val publisher = widgetPublisher ?: return
+        val s = state.value
+        val today = s.todayHydration
+        runCatching {
+            publisher.publish(
+                WidgetSnapshot(
+                    loggedIn = s.loggedIn,
+                    ticketText = s.balance?.ticketText ?: "-",
+                    pointsText = s.balance?.pointsText ?: "-",
+                    todayMl = today?.todayEstimatedMl,
+                    todayCount = today?.todayCount ?: 0,
+                    goalMl = s.dailyGoalMl,
+                    progress = today?.progress ?: 0f,
+                    lowBalance = s.balanceForecast?.lowBalance == true,
+                    updatedAt = s.balanceUpdatedAt ?: System.currentTimeMillis(),
+                ),
             )
         }
     }
@@ -808,6 +873,72 @@ class MainViewModel(
     fun setUsePoints(value: Boolean) {
         settings.usePoints = value
         _state.update { it.copy(usePoints = value) }
+    }
+
+    // ---------- 通知 ----------
+
+    fun setNotifyDailyReminder(value: Boolean) {
+        settings.notifyDailyReminder = value
+        _state.update { it.copy(notifyDailyReminder = value) }
+    }
+
+    fun setReminderMinuteOfDay(minuteOfDay: Int) {
+        val clamped = minuteOfDay.coerceIn(0, 24 * 60 - 1)
+        settings.reminderMinuteOfDay = clamped
+        _state.update { it.copy(reminderMinuteOfDay = clamped) }
+    }
+
+    fun setNotifyLowBalance(value: Boolean) {
+        settings.notifyLowBalance = value
+        _state.update { it.copy(notifyLowBalance = value) }
+    }
+
+    fun setNotifyPourAlerts(value: Boolean) {
+        settings.notifyPourAlerts = value
+        _state.update { it.copy(notifyPourAlerts = value) }
+    }
+
+    /**
+     * 结算后余额跌破预警线时提醒。
+     *
+     * 只在结算后的余额刷新里调用：平时手动刷新也弹会变成骚扰。
+     * 判重交给 [NotificationPolicy]，发不出去（无权限）时不记录时间戳，下次结算仍会尝试。
+     */
+    private fun maybeNotifyLowBalance() {
+        val notifier = notifier ?: return
+        if (!settings.notifyLowBalance) return
+        val ticketYuan = state.value.balance?.ticketCents?.let { it / 100.0 } ?: return
+        val threshold = state.value.lowBalanceThresholdYuan
+        val now = System.currentTimeMillis()
+        if (!NotificationPolicy.shouldSendLowBalance(
+                ticketYuan = ticketYuan,
+                thresholdYuan = threshold,
+                lastAlertAt = settings.lastLowBalanceAlertAt,
+                now = now,
+            )
+        ) {
+            return
+        }
+        notifier.lowBalance(remainingYuan = ticketYuan, thresholdYuan = threshold)
+        settings.lastLowBalanceAlertAt = now
+    }
+
+    private fun notifyPourCompleted(result: PourResult) {
+        val notifier = notifier ?: return
+        runCatching {
+            notifier.pourCompleted(
+                deviceName = result.deviceName,
+                durationSeconds = result.durationSeconds,
+                paidYuan = result.paidYuan,
+            )
+        }
+    }
+
+    /** 接水/补结算出错：仅在用户开启提醒时推送，且不因发通知失败而影响原有错误处理。 */
+    private fun notifyPourAbnormal(deviceName: String, error: Throwable) {
+        val notifier = notifier ?: return
+        if (error is AppError.SessionExpired || error is AppError.AuthRequired) return
+        runCatching { notifier.pourAbnormal(deviceName, errorText(error)) }
     }
 
     // ---------- 版本更新检测 ----------
@@ -936,6 +1067,7 @@ class MainViewModel(
         val orders = io { repo.localOrders() }
         val sessions = io { repo.sessions() }
         val devices = io { repo.decorate(recentDevices) }
+        manualEntries = io { manualStore?.list(accountScope()).orEmpty() }
         _state.update {
             it.copy(
                 orders = orders,
@@ -945,6 +1077,44 @@ class MainViewModel(
             )
         }
         recomputeAnalytics()
+    }
+
+    // ---------- 手动补水（饮水机之外的饮水，只写本机） ----------
+
+    fun addManualHydration(milliliters: Int) = launch {
+        val store = manualStore ?: return@launch
+        if (!state.value.loggedIn) return@launch
+        val entry = io { store.add(accountScope(), milliliters) }
+        if (entry == null) {
+            emit(UiEvent.Error("未能保存补水记录，请检查存储空间后重试"))
+            return@launch
+        }
+        manualEntries = io { store.list(accountScope()) }
+        recomputeAnalytics()
+        emit(UiEvent.Message("已记录 ${entry.milliliters} mL"))
+    }
+
+    fun removeManualHydration(id: Long) = launch {
+        val store = manualStore ?: return@launch
+        if (!state.value.loggedIn) return@launch
+        val removed = io { store.remove(accountScope(), id) }
+        if (!removed) {
+            emit(UiEvent.Error("未能删除这条补水记录"))
+            return@launch
+        }
+        manualEntries = io { store.list(accountScope()) }
+        recomputeAnalytics()
+        emit(UiEvent.Message("已删除一条补水记录"))
+    }
+
+    /** 今日（按本机时区）的手动补水记录，倒序展示 */
+    private fun manualEntriesToday(): List<ManualHydrationEntry> {
+        if (manualEntries.isEmpty()) return emptyList()
+        val zone = ZoneId.systemDefault()
+        val today = Instant.ofEpochMilli(System.currentTimeMillis()).atZone(zone).toLocalDate()
+        return manualEntries
+            .filter { it.id > 0L && Instant.ofEpochMilli(it.id).atZone(zone).toLocalDate() == today }
+            .sortedByDescending { it.id }
     }
 
     private fun canUseSessionActions(): Boolean =
@@ -974,11 +1144,66 @@ class MainViewModel(
     }
 
     private fun handleSessionError(e: Throwable) {
+        recordDiagnostics(e)
         if (e is AppError.SessionExpired) {
             endSession("登录已过期，请重新登录")
         } else {
             emit(UiEvent.Error(errorText(e)))
         }
+    }
+
+    // ---------- 诊断 ----------
+
+    /** 记录一条脱敏后的错误摘要；诊断不可用时静默跳过，绝不影响原有流程。 */
+    private fun recordDiagnostics(e: Throwable) {
+        val log = diagnostics ?: return
+        runCatching {
+            log.record(
+                kind = e.javaClass.simpleName,
+                code = (e as? AppError.Business)?.code,
+                message = errorText(e),
+            )
+        }
+    }
+
+    /** 汇总诊断信息：协议版本、账号命名空间（脱敏）、结算闸门状态、最近错误码。 */
+    fun buildDiagnosticsReport(notificationsAllowed: Boolean): DiagnosticsReport {
+        val s = state.value
+        val scope = runCatching { accountScope() }.getOrDefault(TokenStore.LEGACY_SCOPE)
+        return DiagnosticsReport(
+            appVersion = BuildConfig.VERSION_NAME,
+            versionCode = BuildConfig.VERSION_CODE,
+            buildType = BuildConfig.BUILD_TYPE,
+            protocolVersion = ApiConfig.VERSION,
+            apiHost = runCatching { java.net.URI(ApiConfig.BASE_URL).host }.getOrNull() ?: ApiConfig.BASE_URL,
+            loggedIn = s.loggedIn,
+            accountScopeMasked = DiagnosticsRedactor.maskScope(scope),
+            afterPayConsented = s.afterPayConsented,
+            usePoints = s.usePoints,
+            orderCount = s.orders.size,
+            manualEntryCount = manualEntries.size,
+            sessions = s.sessions.map { session ->
+                buildString {
+                    append(session.deviceName)
+                    append(" · ").append(session.phase.name)
+                    append(" · 订单号").append(if (session.orderNo.isNullOrBlank()) "无" else "有")
+                    append(" · 已提交结算").append(if (session.settlementStarted) "是" else "否")
+                    append(" · 账单编号").append(if (session.settlementOrderId.isNullOrBlank()) "无" else "有")
+                    if (session.settlementUncertain) append(" · 结算结果不明")
+                    if (session.mayStillBeRunning()) append(" · 可能仍在出水")
+                }
+            },
+            notificationsAllowed = notificationsAllowed,
+            notifyDailyReminder = s.notifyDailyReminder,
+            notifyLowBalance = s.notifyLowBalance,
+            notifyPourAlerts = s.notifyPourAlerts,
+            recentErrors = runCatching { diagnostics?.entries().orEmpty() }.getOrDefault(emptyList()),
+        )
+    }
+
+    fun clearDiagnostics() {
+        runCatching { diagnostics?.clear() }
+        emit(UiEvent.Message("已清空诊断记录"))
     }
 
     private fun launch(block: suspend () -> Unit): Job = viewModelScope.launch(accountJob) { block() }
@@ -987,9 +1212,23 @@ class MainViewModel(
         private val repo: WaterRepository,
         private val settings: SettingsStore,
         private val updateChecker: AppUpdateChecker = AppUpdateChecker(),
+        private val manualStore: ManualHydrationStore? = null,
+        private val accountScope: () -> String = { TokenStore.LEGACY_SCOPE },
+        private val notifier: HydrationNotifier? = null,
+        private val widgetPublisher: WidgetPublisher? = null,
+        private val diagnostics: DiagnosticsLog? = null,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T =
-            MainViewModel(repo, settings, updateChecker) as T
+            MainViewModel(
+                repo,
+                settings,
+                updateChecker,
+                manualStore,
+                accountScope,
+                notifier,
+                widgetPublisher,
+                diagnostics,
+            ) as T
     }
 }

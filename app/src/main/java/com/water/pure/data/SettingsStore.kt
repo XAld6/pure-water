@@ -198,6 +198,51 @@ class SettingsStore internal constructor(
             runCatching { prefs.edit { putBoolean(KEY_AUTO_CHECK_UPDATE, value) } }
         }
 
+    // ---------- 通知开关（默认全关：未授权时不打扰，开启即视为显式同意） ----------
+
+    /** 每日饮水目标提醒（达成即静默） */
+    var notifyDailyReminder: Boolean
+        get() = safeBoolean(KEY_NOTIFY_DAILY_REMINDER, false)
+        set(value) {
+            runCatching { prefs.edit { putBoolean(KEY_NOTIFY_DAILY_REMINDER, value) } }
+        }
+
+    /** 提醒时刻（当天分钟数，0..1439），默认 20:30 */
+    var reminderMinuteOfDay: Int
+        get() = safeInt(KEY_REMINDER_MINUTE_OF_DAY, DEFAULT_REMINDER_MINUTE_OF_DAY)
+            .coerceIn(0, 24 * 60 - 1)
+        set(value) {
+            runCatching { prefs.edit { putInt(KEY_REMINDER_MINUTE_OF_DAY, value.coerceIn(0, 24 * 60 - 1)) } }
+        }
+
+    /** 结算后余额跌破预警线时推送 */
+    var notifyLowBalance: Boolean
+        get() = safeBoolean(KEY_NOTIFY_LOW_BALANCE, false)
+        set(value) {
+            runCatching { prefs.edit { putBoolean(KEY_NOTIFY_LOW_BALANCE, value) } }
+        }
+
+    /** 接水完成提醒与接水异常/结算不明提醒 */
+    var notifyPourAlerts: Boolean
+        get() = safeBoolean(KEY_NOTIFY_POUR_ALERTS, false)
+        set(value) {
+            runCatching { prefs.edit { putBoolean(KEY_NOTIFY_POUR_ALERTS, value) } }
+        }
+
+    /** 上一次已发送每日提醒的「当天 00:00」时间戳，用于当天判重 */
+    var lastReminderDayStart: Long
+        get() = safeLong(KEY_LAST_REMINDER_DAY_START, 0L)
+        set(value) {
+            runCatching { prefs.edit { putLong(KEY_LAST_REMINDER_DAY_START, value.coerceAtLeast(0L)) } }
+        }
+
+    /** 上一次已发送低余额提醒的时间戳，用于间隔判重 */
+    var lastLowBalanceAlertAt: Long
+        get() = safeLong(KEY_LAST_LOW_BALANCE_ALERT_AT, 0L)
+        set(value) {
+            runCatching { prefs.edit { putLong(KEY_LAST_LOW_BALANCE_ALERT_AT, value.coerceAtLeast(0L)) } }
+        }
+
     /** 用户选择「暂不提示」的发布标签（手动检查更新不受此限制） */
     var ignoredUpdateTag: String?
         get() = safeString(KEY_IGNORED_UPDATE_TAG)
@@ -290,6 +335,21 @@ class SettingsStore internal constructor(
         const val KEY_AUTO_CHECK_UPDATE = "auto_check_update"
         const val KEY_IGNORED_UPDATE_TAG = "ignored_update_tag"
         const val KEY_LAST_UPDATE_CHECK_AT = "last_update_check_at"
+        const val KEY_NOTIFY_DAILY_REMINDER = "notify_daily_reminder"
+        const val KEY_REMINDER_MINUTE_OF_DAY = "reminder_minute_of_day"
+        const val KEY_NOTIFY_LOW_BALANCE = "notify_low_balance"
+        const val KEY_NOTIFY_POUR_ALERTS = "notify_pour_alerts"
+        const val KEY_LAST_REMINDER_DAY_START = "last_reminder_day_start"
+        const val KEY_LAST_LOW_BALANCE_ALERT_AT = "last_low_balance_alert_at"
+
+        /** 每日提醒默认时刻：20:30 */
+        const val DEFAULT_REMINDER_MINUTE_OF_DAY = 20 * 60 + 30
+
+        /** 把「当天分钟数」格式化为 HH:mm */
+        fun formatMinuteOfDay(minuteOfDay: Int): String {
+            val safe = minuteOfDay.coerceIn(0, 24 * 60 - 1)
+            return "%02d:%02d".format(java.util.Locale.ROOT, safe / 60, safe % 60)
+        }
 
         /** 直饮水默认 0.2 元/升 */
         const val DEFAULT_NORMAL_PRICE = 0.2f
