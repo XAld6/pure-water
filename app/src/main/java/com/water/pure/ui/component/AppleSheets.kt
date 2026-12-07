@@ -23,14 +23,18 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -48,6 +52,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.water.pure.data.ApkVerification
 import com.water.pure.data.BalanceData
 import com.water.pure.data.BillingValues
 import com.water.pure.data.DeviceItem
@@ -671,6 +676,17 @@ private fun SheetSwitchRow(
 fun UpdateAvailableSheet(
     update: ReleaseUpdate,
     currentVersion: String,
+    downloading: Boolean = false,
+    progress: Int = 0,
+    downloadedBytes: Long = 0L,
+    totalBytes: Long = 0L,
+    downloadError: String? = null,
+    apkReady: Boolean = false,
+    canInstallPackages: Boolean = true,
+    onStartDownload: () -> Unit = {},
+    onCancelDownload: () -> Unit = {},
+    onInstall: () -> Unit = {},
+    onOpenInstallSettings: () -> Unit = {},
     onDownloadApk: () -> Unit,
     onOpenReleasePage: () -> Unit,
     onIgnoreVersion: () -> Unit,
@@ -752,22 +768,107 @@ fun UpdateAvailableSheet(
 
             Spacer(Modifier.height(18.dp))
 
-            ApplePrimaryButton(
-                text = if (update.apkDownloadUrl != null) "下载新版 APK" else "前往下载页面",
-                onClick = onDownloadApk,
-                icon = Icons.Rounded.Download,
-                modifier = Modifier.fillMaxWidth(),
-                height = 52.dp,
-            )
-
-            if (!update.apkFileName.isNullOrBlank()) {
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = "将通过系统浏览器下载 ${update.apkFileName}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = apple.labelTertiary,
-                    modifier = Modifier.align(Alignment.CenterHorizontally),
+            if (downloading) {
+                AppleInsetGroup {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = "正在下载",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = apple.labelSecondary,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = if (progress >= 0) "$progress%" else "已下载",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = apple.accent,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        if (progress >= 0) {
+                            LinearProgressIndicator(
+                                progress = { progress / 100f },
+                                modifier = Modifier.fillMaxWidth().height(6.dp),
+                                color = apple.accent,
+                                trackColor = apple.separator,
+                            )
+                        } else {
+                            LinearProgressIndicator(
+                                modifier = Modifier.fillMaxWidth().height(6.dp),
+                                color = apple.accent,
+                                trackColor = apple.separator,
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = if (totalBytes > 0L) {
+                                    "${ApkVerification.formatBytes(downloadedBytes)} / ${ApkVerification.formatBytes(totalBytes)}"
+                                } else {
+                                    ApkVerification.formatBytes(downloadedBytes)
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = apple.labelTertiary,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = "取消下载",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = apple.labelSecondary,
+                                modifier = Modifier.clickable { onCancelDownload() },
+                            )
+                        }
+                    }
+                }
+            } else {
+                ApplePrimaryButton(
+                    text = when {
+                        apkReady && canInstallPackages -> "安装更新"
+                        apkReady -> "去允许安装"
+                        downloadError != null -> "重试应用内更新"
+                        update.apkDownloadUrl == null -> "前往下载页面"
+                        else -> "立即更新"
+                    },
+                    onClick = when {
+                        apkReady && canInstallPackages -> onInstall
+                        apkReady -> onOpenInstallSettings
+                        downloadError != null -> onStartDownload
+                        update.apkDownloadUrl == null -> onDownloadApk
+                        else -> onStartDownload
+                    },
+                    icon = when {
+                        apkReady && canInstallPackages -> Icons.Rounded.SystemUpdate
+                        apkReady -> Icons.Rounded.Lock
+                        downloadError != null -> Icons.Rounded.Refresh
+                        else -> Icons.Rounded.Download
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    height = 52.dp,
                 )
+
+                val hint = when {
+                    downloadError != null -> downloadError
+                    apkReady && !canInstallPackages -> "系统尚未允许本应用安装应用，开启后返回点击安装"
+                    apkReady -> "已校验签名，仅需在系统弹窗里确认覆盖安装"
+                    !update.apkFileName.isNullOrBlank() -> {
+                        val size = update.apkSizeBytes?.let { " · ${ApkVerification.formatBytes(it)}" }
+                        "应用内下载安装，无需跳转浏览器${size ?: ""}"
+                    }
+                    else -> null
+                }
+                if (hint != null) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = hint,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (downloadError != null) apple.red else apple.labelTertiary,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .align(Alignment.CenterHorizontally),
+                    )
+                }
             }
 
             Spacer(Modifier.height(12.dp))
@@ -777,20 +878,34 @@ fun UpdateAvailableSheet(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 AppleTonalButton(
+                    text = "浏览器下载",
+                    onClick = onDownloadApk,
+                    icon = Icons.Rounded.OpenInNew,
+                    modifier = Modifier.weight(1f),
+                    height = 44.dp,
+                )
+                AppleTonalButton(
                     text = "Release 详情",
                     onClick = onOpenReleasePage,
                     icon = Icons.Rounded.OpenInNew,
                     modifier = Modifier.weight(1f),
                     height = 44.dp,
                 )
-                AppleTonalButton(
-                    text = "暂不提示此版本",
-                    onClick = onIgnoreVersion,
-                    tint = apple.labelSecondary,
-                    modifier = Modifier.weight(1f),
-                    height = 44.dp,
-                )
             }
+
+            Spacer(Modifier.height(8.dp))
+
+            Text(
+                text = "暂不提示此版本",
+                style = MaterialTheme.typography.bodySmall,
+                color = apple.labelSecondary,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable { onIgnoreVersion() }
+                    .padding(vertical = 10.dp)
+                    .align(Alignment.CenterHorizontally),
+            )
         }
     }
 }

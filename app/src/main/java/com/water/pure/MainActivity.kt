@@ -155,6 +155,7 @@ class MainActivity : ComponentActivity() {
                         AndroidHydrationNotifier(this, app.settings),
                         AndroidWidgetPublisher(this),
                         app.diagnostics,
+                        app.updateInstaller,
                     ),
                 )
                 val state by vm.state.collectAsStateWithLifecycle()
@@ -315,9 +316,24 @@ private fun MainApp(
         }.onFailure { showToast("无法打开系统通知设置，请手动在系统设置中开启") }
     }
 
-    /** 上报快捷方式使用次数：启动器据此决定长按菜单里显示哪些入口。 */
-    fun reportShortcutUsed(id: String) {
+    /** 上报快捷方式使用次数：启动器据此决定长按菜单里显示哪些入口。 */    fun reportShortcutUsed(id: String) {
         runCatching { ShortcutManagerCompat.reportShortcutUsed(context, id) }
+    }
+
+    // 从「安装未知应用」授权页回来时，同步安装权限状态
+    val installPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { vm.refreshInstallPermission() }
+
+    fun openInstallPermission() {
+        val installer = PureWaterApp.from(context).updateInstaller
+        val intent = installer.installPermissionIntent()
+        if (intent == null) {
+            showToast("系统版本不支持应用内安装，请使用浏览器下载")
+            return
+        }
+        runCatching { installPermissionLauncher.launch(intent) }
+            .onFailure { showToast("无法打开安装权限设置，请手动在系统设置中允许安装应用") }
     }
 
     fun requestNotificationPermission() {
@@ -355,12 +371,20 @@ private fun MainApp(
 
     LaunchedEffect(vm) {
         vm.events.collect { event ->
-            val text = when (event) {
-                is UiEvent.Message -> event.text
-                is UiEvent.Error -> event.text
+            when (event) {
+                is UiEvent.Message -> {
+                    snackbarHostState.currentSnackbarData?.dismiss()
+                    snackbarHostState.showSnackbar(event.text)
+                }
+                is UiEvent.Error -> {
+                    snackbarHostState.currentSnackbarData?.dismiss()
+                    snackbarHostState.showSnackbar(event.text)
+                }
+                is UiEvent.RequiresInstallPermission -> {
+                    showToast("请在接下来的页面上允许安装应用")
+                    openInstallPermission()
+                }
             }
-            snackbarHostState.currentSnackbarData?.dismiss()
-            snackbarHostState.showSnackbar(text)
         }
     }
 
@@ -442,7 +466,19 @@ private fun MainApp(
         UpdateAvailableSheet(
             update = updateForSheet,
             currentVersion = BuildConfig.VERSION_NAME,
+            downloading = state.updateDownloading,
+            progress = state.updateProgress,
+            downloadedBytes = state.updateDownloadedBytes,
+            totalBytes = state.updateTotalBytes,
+            downloadError = state.updateError,
+            apkReady = state.updateApkReady,
+            canInstallPackages = state.canInstallPackages,
+            onStartDownload = vm::startUpdateDownload,
+            onCancelDownload = vm::cancelUpdateDownload,
+            onInstall = vm::installPendingUpdate,
+            onOpenInstallSettings = { openInstallPermission() },
             onDownloadApk = {
+                // 兜底路径：仍保留浏览器下载，兼容未开放安装权限或非 Gitee 直链的场景
                 vm.closeUpdateSheet()
                 openTrustedUrl(updateForSheet.preferredDownloadUrl)
             },
@@ -569,6 +605,7 @@ private fun MainApp(
                     },
                     onOpenNotificationSettings = ::openNotificationSettings,
                     onOpenDiagnostics = { showDiagnostics = true },
+                    onDiscardUpdate = vm::discardPendingUpdate,
                     onCheckUpdate = vm::checkForUpdates,
                     onExportCsv = {
                         val stamp = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyyMMdd", Locale.ROOT))

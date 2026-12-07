@@ -12,6 +12,8 @@ import com.water.pure.data.DiagnosticsLog
 import com.water.pure.data.DiagnosticsRedactor
 import com.water.pure.data.DiagnosticsReport
 import com.water.pure.data.DeviceItem
+import com.water.pure.data.DownloadedApk
+import com.water.pure.data.DownloadProgress
 import com.water.pure.data.ManualHydrationEntry
 import com.water.pure.data.ManualHydrationStore
 import com.water.pure.data.OrderRecord
@@ -23,6 +25,7 @@ import com.water.pure.data.SettingsStore
 import com.water.pure.data.Stats
 import com.water.pure.data.TokenStore
 import com.water.pure.data.UpdateCheckResult
+import com.water.pure.data.UpdateInstaller
 import com.water.pure.data.WaterRepository
 import com.water.pure.domain.HydrationInsights
 import com.water.pure.domain.OrderExport
@@ -56,6 +59,9 @@ enum class Tab { Home, Stats, Settings }
 sealed interface UiEvent {
     data class Message(val text: String) : UiEvent
     data class Error(val text: String) : UiEvent
+
+    /** 已下载完成但系统未允许「安装未知应用」，由 Activity 引导去授权 */
+    data class RequiresInstallPermission(val versionName: String) : UiEvent
 }
 
 /** 接水运行态 */
@@ -133,6 +139,18 @@ data class UiState(
     val availableUpdate: ReleaseUpdate? = null,
     val showUpdateBanner: Boolean = false,
     val showUpdateSheet: Boolean = false,
+    /** 应用内更新：下载中 */
+    val updateDownloading: Boolean = false,
+    /** 0–100；-1 表示服务端未给 Content-Length，进度不确定 */
+    val updateProgress: Int = 0,
+    val updateDownloadedBytes: Long = 0L,
+    val updateTotalBytes: Long = 0L,
+    val updateError: String? = null,
+    /** 已下载并校验通过，等待安装 */
+    val updateApkReady: Boolean = false,
+    val updateApkVersionName: String? = null,
+    /** 系统是否已允许本应用「安装未知应用」 */
+    val canInstallPackages: Boolean = true,
 ) {
     val sessionBusy: Boolean get() = pouring != null || settlingSessionId != null || checkingSession
 }
@@ -146,6 +164,7 @@ class MainViewModel(
     private val notifier: HydrationNotifier? = null,
     private val widgetPublisher: WidgetPublisher? = null,
     private val diagnostics: DiagnosticsLog? = null,
+    private val updateInstaller: UpdateInstaller? = null,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(
@@ -177,6 +196,9 @@ class MainViewModel(
     private var pourJob: Job? = null
     private var smsCountdownJob: Job? = null
     private var clearingOrders = false
+    /** 应用内更新：已下载并校验通过的安装包 */
+    private var pendingApk: DownloadedApk? = null
+    private var updateDownloadJob: Job? = null
 
     init {
         launch {
@@ -957,6 +979,9 @@ class MainViewModel(
                 if (result is UpdateCheckResult.Available) {
                     val ignored = io { settings.ignoredUpdateTag }
                     val shouldNotify = result.update.tagName != ignored
+                    if (state.value.availableUpdate?.tagName != result.update.tagName) {
+                        discardPendingUpdate()
+                    }
                     _state.update {
                         it.copy(
                             availableUpdate = result.update,
@@ -981,6 +1006,9 @@ class MainViewModel(
                 settings.lastUpdateCheckAt = System.currentTimeMillis()
                 when (result) {
                     is UpdateCheckResult.Available -> {
+                        if (state.value.availableUpdate?.tagName != result.update.tagName) {
+                            discardPendingUpdate()
+                        }
                         _state.update {
                             it.copy(
                                 availableUpdate = result.update,
@@ -1025,8 +1053,135 @@ class MainViewModel(
     fun ignoreCurrentUpdate() {
         val tag = state.value.availableUpdate?.tagName ?: return
         settings.ignoredUpdateTag = tag
+        discardPendingUpdate()
         _state.update { it.copy(showUpdateBanner = false, showUpdateSheet = false) }
         emit(UiEvent.Message("已跳过 $tag 提示，后续可在设置中手动检查"))
+    }
+
+    // ---------- 应用内更新（下载 → 校验 → 交给系统安装器） ----------
+
+    /**
+     * 开始应用内下载。整个过程不离开应用：下载完成后校验包名/版本/签名，
+     * 通过后由系统安装器弹窗完成覆盖安装（未 root 的应用无法跳过这一步）。
+     */
+    fun startUpdateDownload() {
+        val update = state.value.availableUpdate ?: return
+        if (state.value.updateDownloading) return
+        val installer = updateInstaller
+        if (installer == null) {
+            emit(UiEvent.Error("当前环境不支持应用内更新，请改用浏览器下载"))
+            return
+        }
+        if (update.apkDownloadUrl == null) {
+            emit(UiEvent.Error("该版本未提供 APK 附件，请改用浏览器下载"))
+            return
+        }
+        updateDownloadJob?.cancel()
+        updateDownloadJob = launch {
+            _state.update {
+                it.copy(
+                    updateDownloading = true,
+                    updateProgress = 0,
+                    updateDownloadedBytes = 0L,
+                    updateTotalBytes = 0L,
+                    updateError = null,
+                    updateApkReady = false,
+                    updateApkVersionName = null,
+                )
+            }
+            try {
+                val apk = installer.download(update) { progress: DownloadProgress ->
+                    _state.update {
+                        it.copy(
+                            updateProgress = progress.percent,
+                            updateDownloadedBytes = progress.downloadedBytes,
+                            updateTotalBytes = progress.totalBytes,
+                        )
+                    }
+                }
+                pendingApk = apk
+                _state.update {
+                    it.copy(
+                        updateDownloading = false,
+                        updateProgress = 100,
+                        updateApkReady = true,
+                        updateApkVersionName = apk.versionName,
+                        canInstallPackages = installer.canInstallPackages,
+                    )
+                }
+                emit(UiEvent.Message("${update.tagName} 已下载并通过签名校验"))
+            } catch (e: CancellationException) {
+                _state.update {
+                    it.copy(updateDownloading = false, updateProgress = 0, updateError = null)
+                }
+                emit(UiEvent.Message("已取消下载"))
+                throw e
+            } catch (e: Throwable) {
+                _state.update {
+                    it.copy(
+                        updateDownloading = false,
+                        updateProgress = 0,
+                        updateError = errorText(e),
+                    )
+                }
+                emit(UiEvent.Error(errorText(e)))
+            } finally {
+                updateDownloadJob = null
+            }
+        }
+    }
+
+    fun cancelUpdateDownload() {
+        updateDownloadJob?.cancel()
+        updateDownloadJob = null
+    }
+
+    /** 把已下载的安装包交给系统安装器；缺少授权时先引导用户去开」 */
+    fun installPendingUpdate() {
+        val installer = updateInstaller ?: return
+        val apk = pendingApk
+        if (apk == null) {
+            startUpdateDownload()
+            return
+        }
+        if (!installer.canInstallPackages) {
+            _state.update { it.copy(canInstallPackages = false) }
+            emit(UiEvent.RequiresInstallPermission(state.value.availableUpdate?.versionName ?: ""))
+            return
+        }
+        if (installer.install(apk)) {
+            emit(UiEvent.Message("已打开系统安装界面，按提示完成安装"))
+        } else {
+            emit(UiEvent.Error("无法启动系统安装程序，请改用浏览器下载"))
+        }
+    }
+
+    /** 从系统设置返回时同步一次「安装未知应用」授权状态 */
+    fun refreshInstallPermission() {
+        val installer = updateInstaller ?: return
+        val can = installer.canInstallPackages
+        if (can != state.value.canInstallPackages) {
+            _state.update { it.copy(canInstallPackages = can) }
+        }
+    }
+
+    /** 丢弃已下载的安装包（跳过该版本、发现新版本、用户手动清理时） */
+    fun discardPendingUpdate() {
+        updateDownloadJob?.cancel()
+        updateDownloadJob = null
+        updateInstaller?.discard(pendingApk)
+        pendingApk = null
+        _state.update {
+            it.copy(
+                updateDownloading = false,
+                updateProgress = 0,
+                updateDownloadedBytes = 0L,
+                updateTotalBytes = 0L,
+                updateError = null,
+                updateApkReady = false,
+                updateApkVersionName = null,
+            )
+        }
     }
 
     fun setAutoCheckUpdate(enabled: Boolean) {
@@ -1217,6 +1372,7 @@ class MainViewModel(
         private val notifier: HydrationNotifier? = null,
         private val widgetPublisher: WidgetPublisher? = null,
         private val diagnostics: DiagnosticsLog? = null,
+        private val updateInstaller: UpdateInstaller? = null,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T =
@@ -1229,6 +1385,7 @@ class MainViewModel(
                 notifier,
                 widgetPublisher,
                 diagnostics,
+                updateInstaller,
             ) as T
     }
 }

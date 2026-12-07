@@ -2,6 +2,7 @@ package com.water.pure
 
 import android.app.Application
 import android.content.Context
+import com.water.pure.data.AndroidUpdateInstaller
 import com.water.pure.data.AppUpdateChecker
 import com.water.pure.data.DiagnosticsLog
 import com.water.pure.data.ManualHydrationStore
@@ -20,6 +21,7 @@ class PureWaterApp : Application() {
         WaterRepository(credentials, orderStore, sessionStore, settings)
     }
     val updateChecker by lazy { AppUpdateChecker() }
+    val updateInstaller by lazy { AndroidUpdateInstaller(this) }
     val manualHydration by lazy { ManualHydrationStore(this) }
     val diagnostics by lazy { DiagnosticsLog(this) }
     /** 当前账号命名空间：手动补水等本机数据按它隔离 */
@@ -28,6 +30,8 @@ class PureWaterApp : Application() {
     override fun onCreate() {
         super.onCreate()
         CrashGuard.install(this)
+        // 上次应用内更新下载的残留（取消 / 安装失败）在启动时清掉
+        AndroidUpdateInstaller.pruneStale(this)
     }
 
     companion object {

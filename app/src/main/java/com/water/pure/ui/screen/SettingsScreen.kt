@@ -114,6 +114,7 @@ fun SettingsScreen(
     onNotifyPourAlertsChange: (Boolean) -> Unit = {},
     onOpenNotificationSettings: () -> Unit = {},
     onOpenDiagnostics: () -> Unit = {},
+    onDiscardUpdate: () -> Unit = {},
 ) {
     val apple = LocalAppleColors.current
     var confirmLogout by remember { mutableStateOf(false) }
@@ -513,7 +514,25 @@ fun SettingsScreen(
                         checked = state.autoCheckUpdate,
                         onCheckedChange = onAutoCheckUpdateChange,
                     )
+                    if (state.updateApkReady || state.updateDownloading) {
+                        AppleDivider(startIndent = 58.dp)
+                        SettingsNavRow(
+                            icon = Icons.Rounded.DeleteOutline,
+                            badgeColor = apple.labelSecondary,
+                            title = "清理已下载安装包",
+                            trailingText = state.updateApkVersionName?.let { "v$it" } ?: "已下载",
+                            enabled = !state.updateDownloading,
+                            onClick = onDiscardUpdate,
+                        )
+                    }
                 }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "新版本在应用内下载并校验签名，完成后由系统安装器覆盖安装，不再跳转浏览器。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = apple.labelTertiary,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
             }
         }
 

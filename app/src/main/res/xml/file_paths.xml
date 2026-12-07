@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  应用内更新只暴露 cacheDir/update 一个目录：
+  下载的新版 APK 通过 FileProvider 以 content:// 交给系统安装器，不需要任何存储权限，
+  也不会把内部存储的其他内容暴露出去。
+-->
+<paths>
+    <cache-path
+        name="update"
+        path="update/" />
+</paths>

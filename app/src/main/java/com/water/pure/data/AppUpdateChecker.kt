@@ -65,6 +65,8 @@ data class ReleaseUpdate(
     val apkDownloadUrl: String?,
     val apkFileName: String?,
     val releasePageUrl: String,
+    /** APK 附件体积（字节），Gitee API 未提供时为 null */
+    val apkSizeBytes: Long? = null,
 ) {
     /** 首选 APK 直链，缺少 APK 附件时退回 Release 发布页 */
     val preferredDownloadUrl: String get() = apkDownloadUrl ?: releasePageUrl
@@ -175,6 +177,7 @@ class AppUpdateChecker(
 
             var apkUrl: String? = null
             var apkName: String? = null
+            var apkSize: Long? = null
             if (assets != null) {
                 for (item in assets) {
                     val obj = item?.takeIf { it.isJsonObject }?.asJsonObject ?: continue
@@ -192,6 +195,11 @@ class AppUpdateChecker(
                     ) {
                         apkName = name
                         apkUrl = url
+                        apkSize = obj.get("size")
+                            ?.takeIf { it.isJsonPrimitive && !it.isJsonNull }
+                            ?.runCatching { asLong }
+                            ?.getOrNull()
+                            ?.takeIf { it > 0L }
                         break
                     }
                 }
@@ -212,6 +220,7 @@ class AppUpdateChecker(
                     apkDownloadUrl = apkUrl,
                     apkFileName = apkName,
                     releasePageUrl = releasePage,
+                    apkSizeBytes = apkSize,
                 ),
             )
         }

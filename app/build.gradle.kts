@@ -29,8 +29,9 @@ android {
         targetSdk = 36
         // 2.3.0：Gitee Releases 版本自动检测更新、软件更新抽屉与安全域名校验
         // 2.4.0：本地通知、桌面小组件、手动补水、诊断信息、快捷方式与磁贴
-        versionCode = 14
-        versionName = "2.4.0"
+        // 2.5.0：内置更新（应用内下载 + 签名校验 + 系统安装器）
+        versionCode = 15
+        versionName = "2.5.0"
     }
 
     signingConfigs {
