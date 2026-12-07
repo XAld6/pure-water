@@ -10,8 +10,8 @@
 | 入口 | 跳转链接 | 说明 |
 | --- | --- | --- |
 | **📦 最新版本发布页（推荐）** | 👉 [**前往 Gitee Releases 下载页**](https://gitee.com/niub66666/pure-water/releases) | 查看全部版本、更新日志与安装包校验值 |
-| **🚀 正式版 APK 直链下载** | 👉 [**点击直接下载 `pure-water-v2.1.0-release.apk`**](https://gitee.com/niub66666/pure-water/releases/download/v2.1.0/pure-water-v2.1.0-release.apk) | 已签名混淆 Release 包（约 1.8 MB，支持 Android 7.0 – 16） |
-| **🏷️ 最新正式标签** | 👉 [**查看 v2.1.0 发行说明**](https://gitee.com/niub66666/pure-water/releases/tag/v2.1.0) | 含 SHA-256 校验与完整变更记录 |
+| **🚀 正式版 APK 直链下载** | 👉 [**点击直接下载 `pure-water-v2.2.0-release.apk`**](https://gitee.com/niub66666/pure-water/releases/download/v2.2.0/pure-water-v2.2.0-release.apk) | 已签名混淆 Release 包（约 1.9 MB，支持 Android 7.0 – 16） |
+| **🏷️ 最新正式标签** | 👉 [**查看 v2.2.0 发行说明**](https://gitee.com/niub66666/pure-water/releases/tag/v2.2.0) | 含 SHA-256 校验与完整变更记录 |
 
 > **安装提示**：下载 APK 后在手机文件管理中点击安装即可；如系统提示「未知来源应用」，允许本次安装。本应用仅支持 Android 端（API 24+，targetSdk 36），不收集定位、无广告、无第三方追踪。
 
@@ -108,7 +108,7 @@ app/src/test/        # 纯 JVM 单元测试（状态机、结算闸门、容错�
 
 ## 📋 版本演进摘要
 
-- **本次全量体验与架构重构（待发版）**：以 Apple HIG & iOS 26 Liquid Glass 设计规范全面重写前端 UI（悬浮胶囊底栏、Wallet 余额卡、Health 饮水环、可交互 7 天趋势图、iOS 分组设置、全套底部抽屉与跨页实时灵动条）；新增每日饮水目标、低余额预警、余额续航预测、扫码直达接水、账单搜索/设备联动筛选、电子凭证分享及 SAF 无权限 CSV 导出；补充领域层纯函数单元测试。
+- **v2.2.0**：以 Apple HIG & iOS 26 Liquid Glass 设计规范全面重写前端 UI（悬浮胶囊底栏、Wallet 余额卡、Health 饮水环、可交互 7 天趋势图、iOS 分组设置、全套底部抽屉与跨页实时灵动条）；新增每日饮水目标、低余额预警、余额续航预测、扫码直达接水、账单搜索/设备联动筛选、电子凭证分享及 SAF 无权限 CSV 导出；补充领域层纯函数单元测试。
 - **v2.1.0**：引入 `SettlementGate` 结算幂等闸门与 `localId` 会话隔离、账号级免密隔离、Keystore 自愈与内存缓存、弱证据与 90 秒自动结算倒计时、逐行容错订单列表解析、收缩 R8 规则（Release 包约 1.8 MB）。
 - **v2.0.0**：先享后付改为显式授权、积分抵扣可关闭、接水会话持久化与断线补结算、订单存储逐行容错、不采集定位与零广告。
 

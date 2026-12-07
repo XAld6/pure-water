@@ -27,9 +27,9 @@ android {
         minSdk = 24
         // 适配 Android 16：targetSdk 36 避免旧行为兼容模式导致的启动崩溃
         targetSdk = 36
-        // 2.1.0：结算幂等恢复、账号级免密隔离、Keystore 自愈、体验与混淆加固
-        versionCode = 11
-        versionName = "2.1.0"
+        // 2.2.0：Apple HIG 全量重构、饮水洞察与余额续航、账单检索与 CSV 导出
+        versionCode = 12
+        versionName = "2.2.0"
     }
 
     signingConfigs {
