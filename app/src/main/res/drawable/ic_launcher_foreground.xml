@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 前景图标：水滴 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group android:translateX="30" android:translateY="30">
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M24,4 L38,20 C44,27 46,34 46,40 C46,54 36,60 24,60 C12,60 2,54 2,40 C2,34 4,27 10,20 Z" />
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:fillAlpha="0.35"
+            android:pathData="M15,36 C15,30 19,25 23,20 L25,22 C21,27 19,31 19,36 C19,42 22,47 27,49 C20,49 15,44 15,36 Z" />
+    </group>
+</vector>

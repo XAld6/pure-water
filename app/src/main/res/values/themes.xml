@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  启动过渡主题。
+  【设计约束】
+  - UI 完全由 Compose Material3 接管，此处只负责「窗口能创建」这一件事。
+  - 刻意不设置任何颜色/状态栏属性：Compose 的 enableEdgeToEdge() 会在运行时接管，
+    XML 里预设反而会在部分国产 ROM（荣耀/小米/真我）上与 Compose 冲突，
+    导致窗口创建失败或首帧渲染崩溃。
+  - windowBackground 用系统默认，避免自定义颜色资源解析失败。
+-->
+<resources>
+    <style name="Theme.PureWater" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowActionBar">false</item>
+    </style>
+</resources>
