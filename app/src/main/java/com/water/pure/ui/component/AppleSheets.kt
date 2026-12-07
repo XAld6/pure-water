@@ -21,7 +21,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
@@ -50,6 +52,7 @@ import com.water.pure.data.BalanceData
 import com.water.pure.data.BillingValues
 import com.water.pure.data.DeviceItem
 import com.water.pure.data.OrderRecord
+import com.water.pure.data.ReleaseUpdate
 import com.water.pure.data.SettingsStore
 import com.water.pure.domain.HydrationInsights
 import com.water.pure.ui.designsystem.AppleDivider
@@ -60,6 +63,7 @@ import com.water.pure.ui.designsystem.AppleSheetHeader
 import com.water.pure.ui.designsystem.AppleStatusPill
 import com.water.pure.ui.designsystem.AppleSwitch
 import com.water.pure.ui.designsystem.AppleTonalButton
+import com.water.pure.ui.designsystem.OpticalWaterEmblem
 import com.water.pure.ui.theme.LocalAppleColors
 import com.water.pure.ui.theme.tabular
 import com.water.pure.util.DateFormats
@@ -654,5 +658,137 @@ private fun SheetSwitchRow(
             )
         }
         AppleSwitch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+/**
+ * Apple 软件更新底部抽屉：展示新版本对比、更新日志，并通过系统浏览器直链下载 APK。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun UpdateAvailableSheet(
+    update: ReleaseUpdate,
+    currentVersion: String,
+    onDownloadApk: () -> Unit,
+    onOpenReleasePage: () -> Unit,
+    onIgnoreVersion: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val apple = LocalAppleColors.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = apple.canvas,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        dragHandle = { BottomSheetDefaults.DragHandle(color = apple.separator) },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 26.dp),
+        ) {
+            AppleSheetHeader(
+                title = "发现新版本",
+                subtitle = update.publishedDate?.let { "发布于 $it · Gitee Releases" } ?: "来自 Gitee Releases",
+                onClose = onDismiss,
+            )
+
+            // 版本总览头
+            AppleInsetGroup {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OpticalWaterEmblem(size = 54.dp, animated = false)
+                    Spacer(Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = update.title,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = apple.labelPrimary,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            AppleStatusPill(
+                                text = "v${currentVersion.substringBefore('-')} → ${update.tagName}",
+                                tint = apple.accent,
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(14.dp))
+
+            // 更新内容日志
+            AppleInsetGroup {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text(
+                        text = "更新内容",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = apple.labelSecondary,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = update.notes,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = apple.labelPrimary,
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(18.dp))
+
+            ApplePrimaryButton(
+                text = if (update.apkDownloadUrl != null) "下载新版 APK" else "前往下载页面",
+                onClick = onDownloadApk,
+                icon = Icons.Rounded.Download,
+                modifier = Modifier.fillMaxWidth(),
+                height = 52.dp,
+            )
+
+            if (!update.apkFileName.isNullOrBlank()) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "将通过系统浏览器下载 ${update.apkFileName}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = apple.labelTertiary,
+                    modifier = Modifier.align(Alignment.CenterHorizontally),
+                )
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                AppleTonalButton(
+                    text = "Release 详情",
+                    onClick = onOpenReleasePage,
+                    icon = Icons.Rounded.OpenInNew,
+                    modifier = Modifier.weight(1f),
+                    height = 44.dp,
+                )
+                AppleTonalButton(
+                    text = "暂不提示此版本",
+                    onClick = onIgnoreVersion,
+                    tint = apple.labelSecondary,
+                    modifier = Modifier.weight(1f),
+                    height = 44.dp,
+                )
+            }
+        }
     }
 }

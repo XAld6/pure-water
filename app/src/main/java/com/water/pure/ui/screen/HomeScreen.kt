@@ -23,11 +23,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -52,6 +54,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.water.pure.data.DeviceItem
 import com.water.pure.data.PourSession
+import com.water.pure.data.ReleaseUpdate
 import com.water.pure.data.SettingsStore
 import com.water.pure.domain.HydrationInsights
 import com.water.pure.ui.UiState
@@ -61,6 +64,7 @@ import com.water.pure.ui.designsystem.AppleCard
 import com.water.pure.ui.designsystem.AppleCircleIconButton
 import com.water.pure.ui.designsystem.AppleDivider
 import com.water.pure.ui.designsystem.AppleEmptyState
+import com.water.pure.ui.designsystem.AppleIconBadge
 import com.water.pure.ui.designsystem.AppleInsetGroup
 import com.water.pure.ui.designsystem.AppleLargeHeader
 import com.water.pure.ui.designsystem.AppleLoadingState
@@ -98,6 +102,8 @@ fun HomeScreen(
     onCheckSession: (PourSession) -> Unit,
     onAbandonSession: (PourSession) -> Unit,
     onDismissResult: () -> Unit,
+    onOpenUpdate: () -> Unit,
+    onDismissUpdateBanner: () -> Unit,
     onGoLogin: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -172,6 +178,19 @@ fun HomeScreen(
                         }
                     },
                 )
+            }
+
+            // 0. 非阻塞软件更新横幅（不打断接水流程）
+            val pendingUpdate = state.availableUpdate
+            if (state.showUpdateBanner && pendingUpdate != null && state.pouring == null) {
+                item(key = "update_banner") {
+                    UpdateBannerCard(
+                        update = pendingUpdate,
+                        onOpen = onOpenUpdate,
+                        onDismiss = onDismissUpdateBanner,
+                        modifier = Modifier.padding(horizontal = 20.dp),
+                    )
+                }
             }
 
             // 1. Apple Wallet 蓝宝石余额卡
@@ -359,6 +378,66 @@ fun HomeScreen(
 }
 
 /** Apple Wallet 风格蓝宝石余额卡：零廉价气泡，极致对比与续航预测 */
+@Composable
+private fun UpdateBannerCard(
+    update: ReleaseUpdate,
+    onOpen: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val apple = LocalAppleColors.current
+    AppleCard(modifier = modifier, cornerRadius = 20.dp, onClick = onOpen) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            AppleIconBadge(icon = Icons.Rounded.SystemUpdate, tint = apple.accent, size = 34.dp)
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "发现新版本 ${update.tagName}",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = apple.labelPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(1.dp))
+                Text(
+                    text = "点此查看更新日志并下载新版安装包",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = apple.labelSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            AppleTonalButton(
+                text = "查看",
+                onClick = onOpen,
+                height = 32.dp,
+                cornerRadius = 16.dp,
+            )
+            Spacer(Modifier.width(4.dp))
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onDismiss),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "暂时隐藏",
+                    tint = apple.labelTertiary,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun WalletBalanceCard(
     ticket: String,

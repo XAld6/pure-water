@@ -538,6 +538,7 @@ data class AppleTabItem<T>(
     val label: String,
     val icon: ImageVector,
     val selectedIcon: ImageVector,
+    val hasBadge: Boolean = false,
 )
 
 @Composable
@@ -624,12 +625,23 @@ fun <T> AppleFloatingTabBar(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
                     ) {
-                        Icon(
-                            imageVector = if (isSelected) item.selectedIcon else item.icon,
-                            contentDescription = item.label,
-                            tint = color,
-                            modifier = Modifier.size(22.dp),
-                        )
+                        Box {
+                            Icon(
+                                imageVector = if (isSelected) item.selectedIcon else item.icon,
+                                contentDescription = item.label,
+                                tint = color,
+                                modifier = Modifier.size(22.dp),
+                            )
+                            if (item.hasBadge) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(apple.red),
+                                )
+                            }
+                        }
                         Spacer(Modifier.height(2.dp))
                         Text(
                             text = item.label,

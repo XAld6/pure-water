@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,12 +34,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.water.pure.BuildConfig
 import com.water.pure.ui.UiState
 import com.water.pure.ui.designsystem.AppleCard
 import com.water.pure.ui.designsystem.ApplePrimaryButton
@@ -62,6 +65,7 @@ fun LoginView(
     onCodeChange: (String) -> Unit,
     onSendCode: () -> Unit,
     onLogin: () -> Unit,
+    onCheckUpdate: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val apple = LocalAppleColors.current
@@ -266,6 +270,23 @@ fun LoginView(
                     fontWeight = FontWeight.Normal,
                 )
             }
+
+            Spacer(Modifier.height(12.dp))
+
+            val pending = state.availableUpdate
+            Text(
+                text = when {
+                    state.checkingUpdate -> "正在检查更新…"
+                    pending != null -> "发现新版本 ${pending.tagName} · 点此更新"
+                    else -> "v${BuildConfig.VERSION_NAME} · 检查更新"
+                },
+                style = MaterialTheme.typography.labelMedium,
+                color = if (pending != null) apple.accent else apple.labelSecondary,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(enabled = !state.checkingUpdate, onClick = onCheckUpdate)
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+            )
         }
     }
 }

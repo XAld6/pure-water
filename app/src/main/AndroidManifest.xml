@@ -2,7 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- 网络：仅访问 userapi.qiekj.com -->
+    <!-- 网络：饮水接口仅访问 userapi.qiekj.com；可选版本检测访问 gitee.com 公开 Releases -->
     <uses-permission android:name="android.permission.INTERNET" />
 
     <!-- 扫码添加设备 -->

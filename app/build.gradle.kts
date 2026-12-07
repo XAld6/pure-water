@@ -27,9 +27,9 @@ android {
         minSdk = 24
         // 适配 Android 16：targetSdk 36 避免旧行为兼容模式导致的启动崩溃
         targetSdk = 36
-        // 2.2.0：Apple HIG 全量重构、饮水洞察与余额续航、账单检索与 CSV 导出
-        versionCode = 12
-        versionName = "2.2.0"
+        // 2.3.0：Gitee Releases 版本自动检测更新、软件更新抽屉与安全域名校验
+        versionCode = 13
+        versionName = "2.3.0"
     }
 
     signingConfigs {

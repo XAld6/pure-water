@@ -69,4 +69,25 @@ class SettingsStoreTest {
         settings.lowBalanceThresholdYuan = 0.0 // 允许关闭低余额提醒
         assertEquals(0.0, SettingsStore(prefs.reopen()) { "account-a" }.lowBalanceThresholdYuan, 1e-9)
     }
+
+    @Test fun updatePreferencesPersistAndCanBeCleared() {
+        val prefs = TestPreferences()
+        val settings = SettingsStore(prefs) { "account-a" }
+        assertTrue(settings.autoCheckUpdate)
+        assertEquals(null, settings.ignoredUpdateTag)
+        assertEquals(0L, settings.lastUpdateCheckAt)
+
+        settings.autoCheckUpdate = false
+        settings.ignoredUpdateTag = "v2.3.0"
+        settings.lastUpdateCheckAt = 1_700_000_000_000L
+
+        val reopenedPrefs = prefs.reopen()
+        val reopened = SettingsStore(reopenedPrefs) { "account-a" }
+        assertFalse(reopened.autoCheckUpdate)
+        assertEquals("v2.3.0", reopened.ignoredUpdateTag)
+        assertEquals(1_700_000_000_000L, reopened.lastUpdateCheckAt)
+
+        reopened.ignoredUpdateTag = null
+        assertEquals(null, SettingsStore(reopenedPrefs.reopen()) { "account-a" }.ignoredUpdateTag)
+    }
 }

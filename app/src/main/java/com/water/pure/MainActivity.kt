@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.graphics.Color as AndroidColor
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -62,6 +63,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.water.pure.data.AppUpdateChecker
 import com.water.pure.data.OrderRecord
 import com.water.pure.ui.MainViewModel
 import com.water.pure.ui.Tab
@@ -70,6 +72,7 @@ import com.water.pure.ui.component.DeviceManageSheet
 import com.water.pure.ui.component.HydrationGoalSheet
 import com.water.pure.ui.component.OrderDetailSheet
 import com.water.pure.ui.component.PourConfirmSheet
+import com.water.pure.ui.component.UpdateAvailableSheet
 import com.water.pure.ui.designsystem.AppleCard
 import com.water.pure.ui.designsystem.AppleFloatingTabBar
 import com.water.pure.ui.designsystem.ApplePrimaryButton
@@ -113,7 +116,7 @@ class MainActivity : ComponentActivity() {
             setContent {
                 val app = PureWaterApp.from(this)
                 val vm: MainViewModel = viewModel(
-                    factory = MainViewModel.Factory(app.repository, app.settings),
+                    factory = MainViewModel.Factory(app.repository, app.settings, app.updateChecker),
                 )
                 val state by vm.state.collectAsStateWithLifecycle()
 
@@ -205,6 +208,19 @@ private fun MainApp(vm: MainViewModel) {
         }
     }
 
+    fun openTrustedUrl(url: String) {
+        if (!AppUpdateChecker.isTrustedGiteeUrl(url)) {
+            showToast("已拦截不受信任的下载链接")
+            return
+        }
+        runCatching {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+            context.startActivity(intent)
+        }.onFailure {
+            showToast("未能打开浏览器，请手动前往 Gitee Releases 下载")
+        }
+    }
+
     LaunchedEffect(vm) {
         vm.events.collect { event ->
             val text = when (event) {
@@ -274,6 +290,25 @@ private fun MainApp(vm: MainViewModel) {
         )
     }
 
+    // 软件更新底部抽屉
+    val updateForSheet = state.availableUpdate
+    if (state.showUpdateSheet && updateForSheet != null) {
+        UpdateAvailableSheet(
+            update = updateForSheet,
+            currentVersion = BuildConfig.VERSION_NAME,
+            onDownloadApk = {
+                vm.closeUpdateSheet()
+                openTrustedUrl(updateForSheet.preferredDownloadUrl)
+            },
+            onOpenReleasePage = {
+                vm.closeUpdateSheet()
+                openTrustedUrl(updateForSheet.releasePageUrl)
+            },
+            onIgnoreVersion = vm::ignoreCurrentUpdate,
+            onDismiss = vm::closeUpdateSheet,
+        )
+    }
+
     if (scanning) {
         ScanScreen(
             onResult = { raw ->
@@ -285,11 +320,12 @@ private fun MainApp(vm: MainViewModel) {
         return
     }
 
-    val tabItems = remember {
+    val hasUpdateBadge = state.availableUpdate != null && state.showUpdateBanner
+    val tabItems = remember(hasUpdateBadge) {
         listOf(
             AppleTabItem(Tab.Home, "接水", Icons.Outlined.WaterDrop, Icons.Rounded.WaterDrop),
             AppleTabItem(Tab.Stats, "统计", Icons.Outlined.BarChart, Icons.Rounded.BarChart),
-            AppleTabItem(Tab.Settings, "设置", Icons.Outlined.Settings, Icons.Rounded.Settings),
+            AppleTabItem(Tab.Settings, "设置", Icons.Outlined.Settings, Icons.Rounded.Settings, hasBadge = hasUpdateBadge),
         )
     }
 
@@ -319,6 +355,8 @@ private fun MainApp(vm: MainViewModel) {
                     onCheckSession = vm::checkSession,
                     onAbandonSession = vm::abandonSession,
                     onDismissResult = vm::dismissResult,
+                    onOpenUpdate = vm::openUpdateSheet,
+                    onDismissUpdateBanner = vm::dismissUpdateBanner,
                     onGoLogin = { vm.selectTab(Tab.Settings) },
                 )
 
@@ -347,6 +385,8 @@ private fun MainApp(vm: MainViewModel) {
                     onThemeModeChange = vm::setThemeMode,
                     onAfterPayConsentChange = vm::setAfterPayConsent,
                     onUsePointsChange = vm::setUsePoints,
+                    onAutoCheckUpdateChange = vm::setAutoCheckUpdate,
+                    onCheckUpdate = vm::checkForUpdates,
                     onExportCsv = {
                         val stamp = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyyMMdd", Locale.ROOT))
                         csvExportLauncher.launch("pure-water-orders-$stamp.csv")

@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.Autorenew
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ConfirmationNumber
 import androidx.compose.material.icons.rounded.CreditCard
@@ -37,6 +38,7 @@ import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.TrackChanges
 import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material3.AlertDialog
@@ -93,6 +95,8 @@ fun SettingsScreen(
     onThemeModeChange: (Int) -> Unit,
     onAfterPayConsentChange: (Boolean) -> Unit,
     onUsePointsChange: (Boolean) -> Unit,
+    onAutoCheckUpdateChange: (Boolean) -> Unit,
+    onCheckUpdate: () -> Unit,
     onExportCsv: () -> Unit,
     onClearOrders: () -> Unit,
     modifier: Modifier = Modifier,
@@ -116,6 +120,7 @@ fun SettingsScreen(
             onCodeChange = onCodeChange,
             onSendCode = onSendCode,
             onLogin = onLogin,
+            onCheckUpdate = onCheckUpdate,
             modifier = modifier,
         )
         return
@@ -379,7 +384,7 @@ fun SettingsScreen(
                         ) {
                             AppleDivider(startIndent = 0.dp)
                             PrivacyItem(Icons.Rounded.Shield, "硬件级密钥保护", "凭证采用 Android Keystore AES-GCM 加密，不落入系统日志。")
-                            PrivacyItem(Icons.Rounded.Public, "仅直连官方接口", "仅请求 userapi.qiekj.com，不含任何第三方统计、埋点或广告 SDK。")
+                            PrivacyItem(Icons.Rounded.Public, "透明的直连边界", "饮水与账号接口仅直连 userapi.qiekj.com；版本更新仅向 Gitee 公开仓库查询发布信息，不上传任何账号或设备数据，且可随时关闭。")
                             PrivacyItem(Icons.Rounded.WaterDrop, "零定位零开屏", "不申请定位权限、不上传经纬度，无开屏与支付后跳转广告。")
                         }
                     }
@@ -387,7 +392,41 @@ fun SettingsScreen(
             }
         }
 
-        // 6. 极简苹果风页脚
+        // 6. 软件更新
+        item(key = "update_group") {
+            Column(modifier = Modifier.padding(horizontal = 20.dp)) {
+                AppleSectionHeader("软件更新")
+                Spacer(Modifier.height(4.dp))
+                AppleInsetGroup {
+                    val update = state.availableUpdate
+                    SettingsNavRow(
+                        icon = Icons.Rounded.SystemUpdate,
+                        badgeColor = apple.accent,
+                        title = "检查更新",
+                        trailingText = when {
+                            state.checkingUpdate -> "检查中…"
+                            update != null -> "新版 ${update.tagName}"
+                            else -> "v${BuildConfig.VERSION_NAME}"
+                        },
+                        trailingColor = if (update != null && !state.checkingUpdate) apple.red else null,
+                        showTrailingDot = update != null && !state.checkingUpdate,
+                        enabled = !state.checkingUpdate,
+                        onClick = onCheckUpdate,
+                    )
+                    AppleDivider(startIndent = 58.dp)
+                    SettingsSwitchRow(
+                        icon = Icons.Rounded.Autorenew,
+                        badgeColor = apple.green,
+                        title = "启动时自动检查更新",
+                        subtitle = "每 12 小时最多静默查询一次 Gitee 公开版本",
+                        checked = state.autoCheckUpdate,
+                        onCheckedChange = onAutoCheckUpdateChange,
+                    )
+                }
+            }
+        }
+
+        // 7. 极简苹果风页脚
         item(key = "footer") {
             Text(
                 text = "纯净饮水 v${BuildConfig.VERSION_NAME}\n非官方开源客户端 · 仅供个人学习使用",
@@ -449,6 +488,8 @@ private fun SettingsNavRow(
     onClick: () -> Unit,
     enabled: Boolean = true,
     titleColor: Color? = null,
+    trailingColor: Color? = null,
+    showTrailingDot: Boolean = false,
 ) {
     val apple = LocalAppleColors.current
     Row(
@@ -466,11 +507,21 @@ private fun SettingsNavRow(
             color = (titleColor ?: apple.labelPrimary).copy(alpha = if (enabled) 1f else 0.4f),
             modifier = Modifier.weight(1f),
         )
+        if (showTrailingDot) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(apple.red),
+            )
+            Spacer(Modifier.width(6.dp))
+        }
         if (trailingText.isNotEmpty()) {
             Text(
                 text = trailingText,
                 style = MaterialTheme.typography.bodyMedium.tabular(),
-                color = apple.labelSecondary.copy(alpha = if (enabled) 1f else 0.4f),
+                color = (trailingColor ?: apple.labelSecondary).copy(alpha = if (enabled) 1f else 0.4f),
+                fontWeight = if (trailingColor != null) FontWeight.SemiBold else FontWeight.Normal,
             )
             Spacer(Modifier.width(4.dp))
         }

@@ -191,6 +191,32 @@ class SettingsStore internal constructor(
             runCatching { prefs.edit { putString(KEY_LOW_BALANCE_THRESHOLD, clamped.toString()) } }
         }
 
+    /** 是否在启动时自动静默检查 Gitee 新版本（默认开启，可随时关闭） */
+    var autoCheckUpdate: Boolean
+        get() = safeBoolean(KEY_AUTO_CHECK_UPDATE, true)
+        set(value) {
+            runCatching { prefs.edit { putBoolean(KEY_AUTO_CHECK_UPDATE, value) } }
+        }
+
+    /** 用户选择「暂不提示」的发布标签（手动检查更新不受此限制） */
+    var ignoredUpdateTag: String?
+        get() = safeString(KEY_IGNORED_UPDATE_TAG)
+        set(value) {
+            runCatching {
+                prefs.edit {
+                    if (value.isNullOrBlank()) remove(KEY_IGNORED_UPDATE_TAG)
+                    else putString(KEY_IGNORED_UPDATE_TAG, value.trim())
+                }
+            }
+        }
+
+    /** 上次自动检查更新的时间戳（毫秒），用于 12 小时节流 */
+    var lastUpdateCheckAt: Long
+        get() = safeLong(KEY_LAST_UPDATE_CHECK_AT, 0L)
+        set(value) {
+            runCatching { prefs.edit { putLong(KEY_LAST_UPDATE_CHECK_AT, value.coerceAtLeast(0L)) } }
+        }
+
     // ---------- 安全读取 ----------
 
     private fun safeString(key: String): String? = try {
@@ -229,6 +255,13 @@ class SettingsStore internal constructor(
         default
     }
 
+    private fun safeLong(key: String, default: Long): Long = try {
+        prefs.getLong(key, default)
+    } catch (e: Throwable) {
+        runCatching { prefs.edit { remove(key) } }
+        default
+    }
+
     private fun safeNonNegativeDouble(key: String, default: Double): Double {
         val raw = runCatching { prefs.all[key] }.getOrNull() ?: return default
         val parsed = when (raw) {
@@ -254,6 +287,9 @@ class SettingsStore internal constructor(
         const val KEY_USE_POINTS = "use_points"
         const val KEY_DAILY_GOAL_ML = "daily_goal_ml"
         const val KEY_LOW_BALANCE_THRESHOLD = "low_balance_threshold_yuan"
+        const val KEY_AUTO_CHECK_UPDATE = "auto_check_update"
+        const val KEY_IGNORED_UPDATE_TAG = "ignored_update_tag"
+        const val KEY_LAST_UPDATE_CHECK_AT = "last_update_check_at"
 
         /** 直饮水默认 0.2 元/升 */
         const val DEFAULT_NORMAL_PRICE = 0.2f

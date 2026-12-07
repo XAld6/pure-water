@@ -3,15 +3,19 @@ package com.water.pure.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.water.pure.BuildConfig
 import com.water.pure.data.AppError
+import com.water.pure.data.AppUpdateChecker
 import com.water.pure.data.BalanceData
 import com.water.pure.data.DeviceItem
 import com.water.pure.data.OrderRecord
 import com.water.pure.data.PourResult
 import com.water.pure.data.PourSession
 import com.water.pure.data.PourStep
+import com.water.pure.data.ReleaseUpdate
 import com.water.pure.data.SettingsStore
 import com.water.pure.data.Stats
+import com.water.pure.data.UpdateCheckResult
 import com.water.pure.data.WaterRepository
 import com.water.pure.domain.HydrationInsights
 import com.water.pure.domain.OrderExport
@@ -105,6 +109,11 @@ data class UiState(
     val themeMode: Int = 0,
     val afterPayConsented: Boolean = false,
     val usePoints: Boolean = true,
+    val autoCheckUpdate: Boolean = true,
+    val checkingUpdate: Boolean = false,
+    val availableUpdate: ReleaseUpdate? = null,
+    val showUpdateBanner: Boolean = false,
+    val showUpdateSheet: Boolean = false,
 ) {
     val sessionBusy: Boolean get() = pouring != null || settlingSessionId != null || checkingSession
 }
@@ -112,6 +121,7 @@ data class UiState(
 class MainViewModel(
     private val repo: WaterRepository,
     private val settings: SettingsStore,
+    private val updateChecker: AppUpdateChecker = AppUpdateChecker(),
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(
@@ -124,6 +134,7 @@ class MainViewModel(
             lowBalanceThresholdYuan = settings.lowBalanceThresholdYuan,
             themeMode = settings.themeMode,
             usePoints = settings.usePoints,
+            autoCheckUpdate = settings.autoCheckUpdate,
         ),
     )
     val state: StateFlow<UiState> = _state.asStateFlow()
@@ -157,6 +168,7 @@ class MainViewModel(
                 recoverSessions()
             }
         }
+        autoCheckForUpdates()
     }
 
     // ---------- 导航 ----------
@@ -264,6 +276,9 @@ class MainViewModel(
                 lowBalanceThresholdYuan = it.lowBalanceThresholdYuan,
                 themeMode = it.themeMode,
                 usePoints = it.usePoints,
+                autoCheckUpdate = it.autoCheckUpdate,
+                availableUpdate = it.availableUpdate,
+                showUpdateBanner = it.showUpdateBanner,
             )
         }
         emit(UiEvent.Message(message))
@@ -795,6 +810,99 @@ class MainViewModel(
         _state.update { it.copy(usePoints = value) }
     }
 
+    // ---------- 版本更新检测 ----------
+
+    private fun autoCheckForUpdates() {
+        viewModelScope.launch {
+            if (!settings.autoCheckUpdate) return@launch
+            val now = System.currentTimeMillis()
+            val lastChecked = io { settings.lastUpdateCheckAt }
+            if (lastChecked > 0L && now - lastChecked < AppUpdateChecker.AUTO_CHECK_INTERVAL_MS) {
+                return@launch
+            }
+            try {
+                val result = updateChecker.checkLatest()
+                settings.lastUpdateCheckAt = System.currentTimeMillis()
+                if (result is UpdateCheckResult.Available) {
+                    val ignored = io { settings.ignoredUpdateTag }
+                    val shouldNotify = result.update.tagName != ignored
+                    _state.update {
+                        it.copy(
+                            availableUpdate = result.update,
+                            showUpdateBanner = shouldNotify,
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // 启动静默检测失败不打扰接水流程
+            }
+        }
+    }
+
+    fun checkForUpdates() {
+        if (state.value.checkingUpdate) return
+        viewModelScope.launch {
+            _state.update { it.copy(checkingUpdate = true) }
+            try {
+                val result = updateChecker.checkLatest()
+                settings.lastUpdateCheckAt = System.currentTimeMillis()
+                when (result) {
+                    is UpdateCheckResult.Available -> {
+                        _state.update {
+                            it.copy(
+                                availableUpdate = result.update,
+                                showUpdateBanner = true,
+                                showUpdateSheet = true,
+                            )
+                        }
+                    }
+                    is UpdateCheckResult.UpToDate -> {
+                        _state.update {
+                            it.copy(
+                                availableUpdate = null,
+                                showUpdateBanner = false,
+                                showUpdateSheet = false,
+                            )
+                        }
+                        emit(UiEvent.Message("当前已是最新版本 v${BuildConfig.VERSION_NAME}"))
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                emit(UiEvent.Error(errorText(e)))
+            } finally {
+                _state.update { it.copy(checkingUpdate = false) }
+            }
+        }
+    }
+
+    fun openUpdateSheet() {
+        if (state.value.availableUpdate != null) {
+            _state.update { it.copy(showUpdateSheet = true) }
+        } else {
+            checkForUpdates()
+        }
+    }
+
+    fun closeUpdateSheet() = _state.update { it.copy(showUpdateSheet = false) }
+
+    fun dismissUpdateBanner() = _state.update { it.copy(showUpdateBanner = false) }
+
+    fun ignoreCurrentUpdate() {
+        val tag = state.value.availableUpdate?.tagName ?: return
+        settings.ignoredUpdateTag = tag
+        _state.update { it.copy(showUpdateBanner = false, showUpdateSheet = false) }
+        emit(UiEvent.Message("已跳过 $tag 提示，后续可在设置中手动检查"))
+    }
+
+    fun setAutoCheckUpdate(enabled: Boolean) {
+        settings.autoCheckUpdate = enabled
+        _state.update { it.copy(autoCheckUpdate = enabled) }
+    }
+
     fun clearOrders() = launch {
         if (!state.value.loggedIn || clearingOrders) return@launch
         if (state.value.syncingOrders || state.value.sessionBusy) {
@@ -878,9 +986,10 @@ class MainViewModel(
     class Factory(
         private val repo: WaterRepository,
         private val settings: SettingsStore,
+        private val updateChecker: AppUpdateChecker = AppUpdateChecker(),
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T =
-            MainViewModel(repo, settings) as T
+            MainViewModel(repo, settings, updateChecker) as T
     }
 }

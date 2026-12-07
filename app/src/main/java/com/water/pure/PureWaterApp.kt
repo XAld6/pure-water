@@ -2,6 +2,7 @@ package com.water.pure
 
 import android.app.Application
 import android.content.Context
+import com.water.pure.data.AppUpdateChecker
 import com.water.pure.data.OrderStore
 import com.water.pure.data.PourSessionStore
 import com.water.pure.data.SettingsStore
@@ -16,6 +17,7 @@ class PureWaterApp : Application() {
     val repository by lazy {
         WaterRepository(credentials, orderStore, sessionStore, settings)
     }
+    val updateChecker by lazy { AppUpdateChecker() }
 
     override fun onCreate() {
         super.onCreate()
