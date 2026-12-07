@@ -59,12 +59,19 @@ data class BalanceData(
 ) {
     /** 小票余额：服务端以分为单位 */
     val ticketText: String
-        get() = tokenCoin?.toDoubleOrNull()?.let { "%.2f".format(it / 100.0) } ?: "-"
+        get() = tokenCoin?.toDoubleOrNull()?.takeIf { it.isFinite() }
+            ?.let { "%.2f".format(java.util.Locale.ROOT, it / 100.0) } ?: "-"
 
     val pointsText: String get() = integral ?: "-"
 
     /** 小票余额数值（分），用于余额不足预检 */
-    val ticketCents: Long? get() = tokenCoin?.toDoubleOrNull()?.toLong()
+    val ticketCents: Long?
+        get() = tokenCoin?.toDoubleOrNull()?.takeIf { it.isFinite() }
+            ?.let { kotlin.math.round(it).toLong() }
+
+    /** 可用积分数值（无法解析时为 null） */
+    val pointsCount: Long?
+        get() = BillingValues.amount(integral)?.toLong()
 }
 
 data class SkuData(val skuId: String? = null)
@@ -189,9 +196,9 @@ data class OrderRecord(
  *  - 标记会一直锁住「开始接水」按钮，只能回官方 App 处理。
  *
  * 现在会话携带 [orderNo] / [skuId] / [startedAt]，因此 App 重启后可以：
- *  1. 仍在出水（会话很新）→ 直接恢复轮询；
- *  2. 已停水但没结算 → 用订单号补结算；
- *  3. 服务端其实已结算 → 查订单列表后自动消掉标记。
+ *  1. 新鲜且已有订单号的运行中会话可以恢复轮询；
+ *  2. 已确认停水且未提交过结算，可以补结算；
+ *  3. 结算状态不明时可核对订单，已知账单编号则可重新读取详情。
  */
 data class PourSession(
     val deviceKey: String,
@@ -203,7 +210,13 @@ data class PourSession(
     val phase: Phase = Phase.STARTING,
     /** 已观测到的接水时长（秒）；补结算时用于统计 */
     val durationSeconds: Long = 0L,
+    val attemptId: String? = null,
+    val settlementStarted: Boolean = false,
+    val settlementOrderId: String? = null,
 ) {
+    /** 旧版本未持久化标识，沿用不随阶段变化的设备和开始时间。 */
+    val localId: String get() = attemptId ?: "legacy:$startedAt:$deviceKey"
+
     enum class Phase {
         /** 已发起解锁，尚未拿到订单号 */
         STARTING,
@@ -215,15 +228,18 @@ data class PourSession(
         STOPPED_UNSETTLED,
     }
 
-    /** 能否补结算：必须知道订单号 */
+    /** 有订单号才可查账；不能排除已提交时，仅能核对或读取已有账单。 */
     val settleable: Boolean get() = !orderNo.isNullOrBlank()
+    val settlementUncertain: Boolean get() = settlementStarted && settlementOrderId.isNullOrBlank()
+    val canContinueSettlement: Boolean
+        get() = settleable && phase == Phase.STOPPED_UNSETTLED && !settlementUncertain
 
-    /** 会话是否仍然「新鲜」（可能还在出水） */
-    fun isFresh(now: Long = System.currentTimeMillis()): Boolean =
-        now - startedAt < ACTIVE_WINDOW_MS
+    /** 过期只解除接水阻塞，不代表设备已经停水。 */
+    fun mayStillBeRunning(now: Long = System.currentTimeMillis()): Boolean =
+        phase != Phase.STOPPED_UNSETTLED && startedAt > 0 && now - startedAt < ACTIVE_WINDOW_MS
 
     companion object {
-        /** 超过这个时长的会话不再阻塞新的接水（设备不可能还在出水） */
+        /** 超过这个时长的会话不再阻塞新的接水，旧会话仍可核对。 */
         const val ACTIVE_WINDOW_MS = 15 * 60 * 1000L
     }
 }

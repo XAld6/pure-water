@@ -57,8 +57,19 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
-            // 有 keystore 用 release 签名；没有就退回 debug 签名，绝不让构建失败
-            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
+            // 有 keystore 用 release 签名；没有就按环境变量决定报错或退回 debug 签名
+            val releaseSigning = signingConfigs.findByName("release")
+            if (releaseSigning == null) {
+                if (System.getenv("PW_REQUIRE_RELEASE_SIGNING") == "true") {
+                    throw org.gradle.api.GradleException(
+                        "PW_REQUIRE_RELEASE_SIGNING=true 但未找到 release keystore 配置（keystore.properties 或 PW_STORE_* 环境变量）",
+                    )
+                }
+                logger.warn(
+                    "[PureWater] 未配置 release 签名密钥，release 构建将回退为 debug 签名（仅可用于验证，请勿正式分发）",
+                )
+            }
+            signingConfig = releaseSigning ?: signingConfigs.getByName("debug")
         }
     }
 

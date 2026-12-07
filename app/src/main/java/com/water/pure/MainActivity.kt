@@ -37,6 +37,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -56,9 +57,9 @@ import com.water.pure.ui.screen.SettingsScreen
 import com.water.pure.ui.screen.StatsScreen
 import com.water.pure.ui.theme.PureWaterTheme
 import com.water.pure.ui.theme.ThemeMode
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import com.water.pure.util.DateFormats
+import com.water.pure.util.DurationFormat
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
@@ -160,6 +161,7 @@ private fun StartupErrorScreen(error: Throwable) {
 private fun MainApp(vm: MainViewModel) {
     val state by vm.state.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    val uiScope = rememberCoroutineScope()
     val context = LocalContext.current
     var scanning by rememberSaveable { mutableStateOf(false) }
     var selectedOrder by remember { mutableStateOf<OrderRecord?>(null) }
@@ -182,6 +184,10 @@ private fun MainApp(vm: MainViewModel) {
             onCopy = { text ->
                 val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
                 clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("订单号", text))
+                uiScope.launch {
+                    snackbarHostState.currentSnackbarData?.dismiss()
+                    snackbarHostState.showSnackbar("已复制订单号")
+                }
             },
             onDismiss = { selectedOrder = null },
         )
@@ -302,6 +308,7 @@ private fun MainApp(vm: MainViewModel) {
                     onRangeChange = vm::setStatsRange,
                     onSync = vm::syncOrders,
                     onOpenOrder = { selectedOrder = it },
+                    onGoLogin = { vm.selectTab(Tab.Settings) },
                 )
 
                 Tab.Settings -> SettingsScreen(
@@ -346,10 +353,17 @@ private fun OrderDetailDialog(
                 order.otherPromotions.forEach { promo ->
                     Text("其他优惠（类型 ${promo.promotionType}）  ¥${promo.discountAmount ?: "-"}")
                 }
-                if (order.durationSeconds > 0) Text("接水时长  ${order.durationSeconds} 秒")
+                if (order.durationSeconds > 0) {
+                    val durationText = if (order.durationSeconds >= 60) {
+                        "${order.durationSeconds} 秒（${DurationFormat.formatDuration(order.durationSeconds)}）"
+                    } else {
+                        "${order.durationSeconds} 秒"
+                    }
+                    Text("接水时长  $durationText")
+                }
                 Text(
                     text = if (order.timeUnknown) "完成时间  未知（服务端未返回可解析的时间）"
-                    else "完成时间  ${formatDateTime(order.completedAt)}",
+                    else "完成时间  ${DateFormats.formatDateTime(order.completedAt)}",
                 )
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
@@ -360,9 +374,6 @@ private fun OrderDetailDialog(
         confirmButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
     )
 }
-
-private fun formatDateTime(millis: Long): String =
-    SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA).format(Date(millis))
 
 /** 上次崩溃记录展示页：跨启动回显，确保用户总能拿到错误信息 */
 @Composable

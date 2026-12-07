@@ -30,11 +30,11 @@ import androidx.compose.ui.unit.dp
 @Composable
 fun EmptyState(
     title: String,
+    modifier: Modifier = Modifier,
     description: String? = null,
     icon: ImageVector = Icons.Outlined.WaterDrop,
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null,
-    modifier: Modifier = Modifier,
 ) {
     Column(
         modifier = modifier
@@ -127,8 +127,8 @@ fun DataRow(
 fun StatCard(
     label: String,
     value: String,
-    unit: String = "",
     modifier: Modifier = Modifier,
+    unit: String = "",
 ) {
     Card(
         modifier = modifier,

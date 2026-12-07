@@ -6,8 +6,10 @@
 
 ```sh
 # 环境：JDK 17、Android SDK 36、Gradle 8.11.1（wrapper 自带）、AGP 8.10.1
-./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+bash ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
 ```
+
+Windows PowerShell 可用 `./gradlew.bat :app:testDebugUnitTest :app:lintDebug :app:assembleDebug`。
 
 产物：
 
@@ -38,6 +40,13 @@ keytool -genkeypair -v -keystore my-release.jks -storetype PKCS12 \
 
 `keystore.properties` 与 `*.jks` 已加入 `.gitignore`，不会被误提交。
 
+## 接水中断时怎么办
+
+- 启动设备前先保存本地会话。如果启动请求超时、取消或未取得订单号，不会把它记作已停水。请在设备旁或官方客户端核对；「解除提醒」只清理本地记录，不控制设备。
+- 只有 App 已记录停水状态、取得订单号，且确认还未提交结算时，才提供「补结算」。结算请求结果未知，或升级前留下的会话没有提交记录时，请先到官方客户端核对。已取得账单编号时可以继续读取详情，不会再次提交；查到最近订单也不代表该订单已经支付。
+- 免密支付授权按账号记录。升级后不会沿用旧版的全局开关；如有需要，请在当前账号重新确认。关闭开关不会解除已在支付平台开通的协议。
+- 如果订单写盘失败，应用会提示失败并在本次运行内保留待写记录。退出应用可能丢失尚未落盘的记录，可在存储恢复后同步服务端订单。
+
 ## v2.0.0 相比 v1.9.0 改了什么
 
 ### 资金与合规（原来是「静默扣款」）
@@ -48,15 +57,15 @@ keytool -genkeypair -v -keystore my-release.jks -storetype PKCS12 \
 ### 接水可靠性（原来会「锁死」）
 - **接水会话持久化**：`PourSession` 记录 `orderNo` / `skuId` / `startedAt` / 阶段。App 被杀、切后台后重启可以：
   - 会话仍新鲜（15 分钟内）→ 自动恢复轮询；
-  - 已停水未结算 → 用订单号**补结算**；
-  - 服务端其实已结算 → 只读核对后自动消掉标记。
+  - 已停水且确认未提交过结算 → 可手动补结算；
+  - 结算状态未知 → 只读同步最近订单，再到官方客户端核对支付状态。
   原版只存了一个设备名，中断后既无法补结算，又会硬锁「开始接水」按钮。
 - **结束判定不再依赖未验证的 `identify`**：识别码缺失或不是订单号时走弱证据路径（连续 3 次非运行即结算），**绝不首轮判失败**；终态码交替时用连续次数兜底，不再活锁到 600 秒超时。结算始终使用本地订单号，弱证据不会导致错单。
-- **过期会话不再阻塞**：超过 15 分钟的残留会话降级为「待核对」，不挡新接水。
+- **过期会话不再阻塞**：超过 15 分钟的会话仍可核对，但不挡新接水。过期不等于停水。
 
 ### 数据健壮性（原来会「历史消失」）
 - **订单存储逐行容错**：坏行只丢自己；没有订单号的行才丢弃；时间解析失败改为标记 `timeUnknown` 并保留在「全部」范围。解析永不抛异常。
-- **写入失败不丢数据**：写盘失败进入待写队列，下次读取自动重放；`add` / `merge` / `clear` 不再抛异常。
+- **同步保留本机详情**：同一订单保留本机已知的原价、抵扣和时长，并从服务端补上缺失的实付金额和时间。
 - **同步不再静默丢弃**：返回 `SyncReport(新增 / 跳过 / 时间未知)`，并在 UI 上说明。
 - **旧版本数据迁移**：登录 scope 迁移别名、扫码设备、默认设备；scope 加每设备随机盐。
 
@@ -70,7 +79,7 @@ keytool -genkeypair -v -keystore my-release.jks -storetype PKCS12 \
 ### 工程化
 - 恢复腾讯云 / 阿里云 Gradle 镜像（国内网络首轮解析不再超时）。
 - 显式声明 OkHttp 4.12.0，补上 Android 端遗漏的 `+` 表单编码修正（iOS 早已修）。
-- Lint 基线 + `abortOnError`，单测从 3 项扩到 33 项（`PourMonitor` / `OrderCodec` / `Stats` / `Promotions` / `BillingValues`）。
+- Lint 基线 + `abortOnError`；JVM 单元测试覆盖接水状态判定、异常结算恢复、订单容错写入、账号授权和消费统计。
 - 删除死代码：`LiquidGlassSegment`、`WaveGradientBar`、`userInfo` 接口、`AppError.readResolve`。
 
 ## 已知限制

@@ -18,6 +18,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -42,12 +43,18 @@ data class PouringState(
     val deviceName: String,
     val step: PourStep = PourStep.FetchingSku,
     val elapsedSeconds: Long = 0L,
-    val active: Boolean = true,
+    /** 是否仅凭「设备已停水」弱证据进入确认（未取得匹配的订单标识） */
+    val weakEvidence: Boolean = false,
+    /** ConfirmStopped 阶段距离自动结算的剩余秒数 */
+    val confirmSecondsLeft: Int? = null,
+    val cancelling: Boolean = false,
 )
 
 /** 完整 UI 状态（单一数据源） */
 data class UiState(
     val tab: Tab = Tab.Home,
+    /** 启动时在 IO 线程核对凭证，期间避免闪烁未登录页 */
+    val authChecking: Boolean = false,
     val loggedIn: Boolean = false,
     val phone: String = "",
     val code: String = "",
@@ -71,7 +78,7 @@ data class UiState(
     val pouring: PouringState? = null,
     /** 未结算的接水会话（可能仍在出水，也可能中断待补结算） */
     val sessions: List<PourSession> = emptyList(),
-    val settlingOrderNo: String? = null,
+    val settlingSessionId: String? = null,
     val checkingSession: Boolean = false,
     val confirmDevice: DeviceItem? = null,
     val lastResult: PourResult? = null,
@@ -86,25 +93,24 @@ data class UiState(
     val afterPayConsented: Boolean = false,
     val usePoints: Boolean = true,
     val aliasTarget: DeviceItem? = null,
-)
+) {
+    val sessionBusy: Boolean get() = pouring != null || settlingSessionId != null || checkingSession
+}
 
 class MainViewModel(
     private val repo: WaterRepository,
     private val settings: SettingsStore,
 ) : ViewModel() {
 
+    // 凭证解密在 IO 线程进行（避免主线程 Keystore IPC），期间用 authChecking 防止闪一下登录页。
     private val _state = MutableStateFlow(
         UiState(
-            // 只在构造时同步读一次登录态（避免「已登录却闪一下登录页」）；
-            // 其余本地数据都在 IO 线程加载。
-            loggedIn = repo.isLoggedIn(),
+            authChecking = true,
             normalPrice = settings.normalPricePerLiter,
             hotPrice = settings.hotPricePerLiter,
             showWaterEstimate = settings.showWaterEstimate,
             themeMode = settings.themeMode,
-            afterPayConsented = settings.afterPayConsented,
             usePoints = settings.usePoints,
-            defaultDeviceKey = settings.defaultDeviceKey,
         ),
     )
     val state: StateFlow<UiState> = _state.asStateFlow()
@@ -116,11 +122,24 @@ class MainViewModel(
     private var accountJob = SupervisorJob(viewModelScope.coroutineContext[Job])
     private var stopConfirmation: CompletableDeferred<Unit>? = null
     private var pourJob: Job? = null
+    private var smsCountdownJob: Job? = null
+    private var clearingOrders = false
 
     init {
-        viewModelScope.launch {
-            loadLocal()
-            if (state.value.loggedIn) {
+        launch {
+            val loggedIn = io { repo.isLoggedIn() }
+            val afterPay = if (loggedIn) io { settings.afterPayConsented } else false
+            val defaultKey = if (loggedIn) io { settings.defaultDeviceKey } else null
+            _state.update {
+                it.copy(
+                    authChecking = false,
+                    loggedIn = loggedIn,
+                    afterPayConsented = afterPay,
+                    defaultDeviceKey = defaultKey,
+                )
+            }
+            if (loggedIn) {
+                loadLocal()
                 refreshAll()
                 recoverSessions()
             }
@@ -151,10 +170,11 @@ class MainViewModel(
         try {
             repo.sendCode(phone)
             _state.update { it.copy(sentTo = phone, smsSeconds = 60) }
-            launch {
+            smsCountdownJob?.cancel()
+            smsCountdownJob = launch {
                 val until = android.os.SystemClock.elapsedRealtime() + 60_000
                 while (state.value.smsSeconds > 0) {
-                    kotlinx.coroutines.delay(1000)
+                    delay(1000)
                     val left = (until - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0)
                     _state.update { it.copy(smsSeconds = ((left + 999) / 1000).toInt()) }
                 }
@@ -174,7 +194,18 @@ class MainViewModel(
         _state.update { it.copy(loggingIn = true, loginError = null) }
         try {
             repo.login(state.value.phone.trim(), state.value.code.trim())
-            _state.update { it.copy(loggedIn = true, code = "", phone = "") }
+            smsCountdownJob?.cancel()
+            smsCountdownJob = null
+            _state.update {
+                it.copy(
+                    loggedIn = true,
+                    code = "",
+                    phone = "",
+                    smsSeconds = 0,
+                    sentTo = null,
+                    afterPayConsented = settings.afterPayConsented,
+                )
+            }
             loadLocal()
             emit(UiEvent.Message("登录成功"))
             refreshAll()
@@ -189,8 +220,8 @@ class MainViewModel(
     }
 
     fun logout() {
-        if (state.value.pouring != null) {
-            emit(UiEvent.Error("请先完成接水或停止等待，再退出账号"))
+        if (state.value.pouring != null || state.value.settlingSessionId != null) {
+            emit(UiEvent.Error("请先结束当前接水或结算，再退出账号"))
             return
         }
         endSession("已退出登录")
@@ -207,6 +238,7 @@ class MainViewModel(
         }
         accountJob.cancel()
         accountJob = SupervisorJob(viewModelScope.coroutineContext[Job])
+        smsCountdownJob = null
         recentDevices = emptyList()
         _state.update {
             UiState(
@@ -215,7 +247,6 @@ class MainViewModel(
                 hotPrice = it.hotPrice,
                 showWaterEstimate = it.showWaterEstimate,
                 themeMode = it.themeMode,
-                afterPayConsented = it.afterPayConsented,
                 usePoints = it.usePoints,
             )
         }
@@ -236,6 +267,7 @@ class MainViewModel(
             recentDevices = repo.devices()
             val devices = io { repo.decorate(recentDevices) }
             _state.update { it.copy(devices = devices, loadingDevices = false, devicesError = null) }
+            if (state.value.orders.isNotEmpty()) recomputeStats()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -265,7 +297,7 @@ class MainViewModel(
     }
 
     fun syncOrders() = launch {
-        if (!state.value.loggedIn || state.value.syncingOrders) return@launch
+        if (!state.value.loggedIn || state.value.syncingOrders || clearingOrders) return@launch
         _state.update { it.copy(syncingOrders = true) }
         try {
             val report = repo.syncOrders()
@@ -283,19 +315,12 @@ class MainViewModel(
 
     // ---------- 接水 ----------
 
-    /** 用户点了「开始接水」：先做预检，再弹出确认面板 */
+    /** 用户点了「开始接水」：先检查未结束会话，再弹出确认面板（余额与积分可在面板内查看调整） */
     fun requestPour(device: DeviceItem) {
-        if (!state.value.loggedIn || state.value.pouring != null) return
-        val blocking = state.value.sessions.firstOrNull {
-            it.phase != PourSession.Phase.STOPPED_UNSETTLED && it.isFresh()
-        }
+        if (!canUseSessionActions()) return
+        val blocking = state.value.sessions.firstOrNull { it.mayStillBeRunning() }
         if (blocking != null) {
             emit(UiEvent.Error("「${blocking.deviceName}」的接水可能还没结束，请先在机旁确认停水"))
-            return
-        }
-        val cents = state.value.balance?.ticketCents
-        if (cents != null && cents <= 0L && !state.value.usePoints) {
-            emit(UiEvent.Error("小票余额为 0 且已关闭积分抵扣，无法接水。请先到官方客户端充值"))
             return
         }
         _state.update { it.copy(confirmDevice = device) }
@@ -305,14 +330,29 @@ class MainViewModel(
 
     /** 用户在确认面板点了「开始接水」 */
     fun confirmPour(allowAfterPay: Boolean, usePoints: Boolean) {
+        if (!canUseSessionActions()) return
         val device = state.value.confirmDevice ?: return
-        settings.afterPayConsented = allowAfterPay
+        val cents = state.value.balance?.ticketCents
+        if (cents != null && cents <= 0L && !usePoints) {
+            emit(UiEvent.Error("小票余额为 0 且已关闭积分抵扣，无法接水。请开启积分抵扣或到官方客户端充值"))
+            return
+        }
+        val canPersistAfterPay = settings.canPersistAfterPayConsent
+        if (canPersistAfterPay) {
+            settings.afterPayConsented = allowAfterPay
+        } else if (allowAfterPay) {
+            emit(UiEvent.Message("当前登录缺少账号标识，免密授权仅对本次生效，建议退出后重新登录"))
+        }
         settings.usePoints = usePoints
         _state.update {
-            it.copy(confirmDevice = null, afterPayConsented = allowAfterPay, usePoints = usePoints)
+            it.copy(
+                confirmDevice = null,
+                afterPayConsented = if (canPersistAfterPay) allowAfterPay else it.afterPayConsented,
+                usePoints = usePoints,
+            )
         }
-        startPour(device.displayName) { onStep, onTick, confirm ->
-            repo.pour(device, allowAfterPay, usePoints, onStep, onTick, confirm)
+        startPour(device.displayName) { onStep, onTick, confirm, onWeakEvidence ->
+            repo.pour(device, allowAfterPay, usePoints, onStep, onTick, confirm, onWeakEvidence)
         }
     }
 
@@ -322,11 +362,12 @@ class MainViewModel(
             onStep: suspend (PourStep) -> Unit,
             onTick: suspend (Long) -> Unit,
             confirmStopped: suspend () -> Unit,
+            onWeakEvidence: suspend () -> Unit,
         ) -> PourResult,
     ) {
-        if (pourJob?.isCompleted == false) return
+        if (!canUseSessionActions()) return
+        _state.update { it.copy(pouring = PouringState(deviceName = deviceName)) }
         pourJob = launch {
-            _state.update { it.copy(pouring = PouringState(deviceName = deviceName)) }
             try {
                 val result = block(
                     { step -> _state.update { s -> s.copy(pouring = s.pouring?.copy(step = step)) } },
@@ -336,19 +377,30 @@ class MainViewModel(
                     {
                         val confirmation = CompletableDeferred<Unit>()
                         stopConfirmation = confirmation
+                        val totalSeconds = (WaterRepository.CONFIRM_TIMEOUT_MS / 1000L).toInt()
+                        _state.update { s -> s.copy(pouring = s.pouring?.copy(confirmSecondsLeft = totalSeconds)) }
+                        val ticker = launch {
+                            val until = android.os.SystemClock.elapsedRealtime() + WaterRepository.CONFIRM_TIMEOUT_MS
+                            while (confirmation.isActive) {
+                                delay(1000)
+                                val left = ((until - android.os.SystemClock.elapsedRealtime())
+                                    .coerceAtLeast(0L) + 999L) / 1000L
+                                _state.update { s -> s.copy(pouring = s.pouring?.copy(confirmSecondsLeft = left.toInt())) }
+                            }
+                        }
                         try {
                             confirmation.await()
                         } finally {
+                            ticker.cancel()
                             stopConfirmation = null
+                            _state.update { s -> s.copy(pouring = s.pouring?.copy(confirmSecondsLeft = null)) }
                         }
                     },
+                    {
+                        _state.update { s -> s.copy(pouring = s.pouring?.copy(weakEvidence = true)) }
+                    },
                 )
-                val orders = io { repo.localOrders() }
-                val sessions = io { repo.sessions() }
-                _state.update {
-                    it.copy(pouring = null, lastResult = result, orders = orders, sessions = sessions)
-                }
-                recomputeStats()
+                refreshOrdersAndSessions { it.copy(pouring = null, lastResult = result) }
                 refreshBalance()
                 emit(
                     UiEvent.Message(
@@ -370,85 +422,113 @@ class MainViewModel(
     }
 
     fun cancelPour() {
-        pourJob?.cancel()
-        pourJob = null
-        _state.update { it.copy(pouring = null) }
-        refreshSessions()
-        emit(UiEvent.Message("已停止等待，设备可能仍在出水"))
+        val pouring = state.value.pouring ?: return
+        if (pouring.cancelling) return
+        if (pouring.step == PourStep.Settling ||
+            pouring.step == PourStep.LoadingDetail ||
+            pouring.step == PourStep.Done
+        ) {
+            emit(UiEvent.Message("正在结算账单，请等待本次结算结束"))
+            return
+        }
+        val current = pourJob?.takeIf { it.isActive } ?: return
+        val wasStopped = pouring.step == PourStep.ConfirmStopped
+        _state.update { it.copy(pouring = it.pouring?.copy(cancelling = true)) }
+        current.cancel()
+        launch {
+            current.join()
+            refreshSessions()
+            _state.update { it.copy(pouring = null) }
+            emit(
+                UiEvent.Message(
+                    if (wasStopped) "已停止等待结算；确认停水后可在会话卡片点击「补结算」"
+                    else "已停止等待，设备可能仍在出水；请在机旁核对",
+                ),
+            )
+        }
     }
 
     // ---------- 未结算会话 ----------
 
-    /**
-     * 启动后恢复现场：
-     *  - 仍有新鲜会话 → 直接恢复轮询（App 被杀时用户正等着接水）；
-     *  - 其余会话 → 只读地向服务端确认是否已结算，绝不自动扣款。
-     */
-    private fun recoverSessions() = launch {
-        val blocking = io { repo.blockingSession() }
-        if (blocking != null && blocking.settleable && blocking.skuId != null) {
-            startPour(blocking.deviceName) { onStep, onTick, confirm ->
-                repo.resume(blocking, onStep, onTick, confirm)
-            }
-            return@launch
-        }
-        refreshSessions()
-        state.value.sessions.filter { it.settleable }.forEach { session ->
-            runCatching { repo.checkSessionSettled(session) }
-        }
-        refreshSessions()
-        recomputeStats()
-    }
-
-    /** 用户主动补结算（真实扣款，必须用户点击） */
-    fun settleSession(session: PourSession) = launch {
-        _state.update { it.copy(settlingOrderNo = session.orderNo) }
+    private suspend fun recoverSessions() {
+        if (!canUseSessionActions()) return
+        _state.update { it.copy(checkingSession = true) }
         try {
-            val result = repo.settleSession(session)
-            val orders = io { repo.localOrders() }
-            val sessions = io { repo.sessions() }
-            _state.update {
-                it.copy(settlingOrderNo = null, lastResult = result, orders = orders, sessions = sessions)
+            val sessions = refreshSessions()
+            val blocking = sessions.firstOrNull { it.mayStillBeRunning() }
+            if (blocking?.phase == PourSession.Phase.RUNNING && blocking.settleable && blocking.skuId != null) {
+                _state.update { it.copy(checkingSession = false) }
+                startPour(blocking.deviceName) { onStep, onTick, confirm, onWeakEvidence ->
+                    repo.resume(blocking, onStep, onTick, confirm, onWeakEvidence)
+                }
+            } else if (repo.reconcileSessions(sessions).isNotEmpty()) {
+                refreshOrdersAndSessions()
             }
-            recomputeStats()
-            refreshBalance()
-            emit(UiEvent.Message("补结算完成，账单已保存"))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            _state.update { it.copy(settlingOrderNo = null) }
-            refreshSessions()
             handleSessionError(e)
+        } finally {
+            _state.update { it.copy(checkingSession = false) }
         }
     }
 
-    /** 只读核对：服务端是否已经有这笔订单 */
+    /** 用户主动补结算，或读取已生成的账单。 */
+    fun settleSession(session: PourSession) = launch {
+        if (!canUseSessionActions() || !session.canContinueSettlement) return@launch
+        _state.update { it.copy(settlingSessionId = session.localId) }
+        try {
+            val result = repo.settleSession(session)
+            refreshOrdersAndSessions { it.copy(lastResult = result) }
+            refreshBalance()
+            emit(UiEvent.Message("账单已保存"))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            refreshSessions()
+            handleSessionError(e)
+        } finally {
+            _state.update { it.copy(settlingSessionId = null) }
+        }
+    }
+
+    /** 只读核对最近的服务端订单。 */
     fun checkSession(session: PourSession) = launch {
+        if (!canUseSessionActions() || !session.settleable || session.mayStillBeRunning()) return@launch
         _state.update { it.copy(checkingSession = true) }
         try {
-            val settled = repo.checkSessionSettled(session)
-            val orders = io { repo.localOrders() }
-            val sessions = io { repo.sessions() }
-            _state.update { it.copy(checkingSession = false, orders = orders, sessions = sessions) }
-            recomputeStats()
+            val found = session.localId in repo.reconcileSessions(listOf(session))
+            refreshOrdersAndSessions()
             emit(
                 UiEvent.Message(
-                    if (settled) "服务端已有这笔订单，已自动核对" else "服务端还没有这笔订单；若已停水可点「补结算」",
+                    if (found) "已同步服务端订单；支付状态请在官方客户端确认"
+                    else "最近订单中没有查到这笔记录，不能确认是否已结算，请在官方客户端核对",
                 ),
             )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            _state.update { it.copy(checkingSession = false) }
             handleSessionError(e)
+        } finally {
+            _state.update { it.copy(checkingSession = false) }
         }
     }
 
     /** 用户确认「我已在机旁核对」，仅结束本地提示，不结算 */
     fun abandonSession(session: PourSession) = launch {
-        runCatching { repo.abandonSession(session) }
-        refreshSessions()
-        emit(UiEvent.Message("已解除提醒。若设备仍在出水，请在官方客户端处理"))
+        if (!canUseSessionActions()) return@launch
+        _state.update { it.copy(checkingSession = true) }
+        try {
+            repo.abandonSession(session)
+            refreshSessions()
+            emit(UiEvent.Message("已解除本地提醒，未更改设备或支付状态"))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleSessionError(e)
+        } finally {
+            _state.update { it.copy(checkingSession = false) }
+        }
     }
 
     fun dismissResult() = _state.update { it.copy(lastResult = null) }
@@ -463,6 +543,7 @@ class MainViewModel(
         settings.setAlias(device.key, alias.ifBlank { null })
         val devices = io { repo.decorate(recentDevices) }
         _state.update { it.copy(aliasTarget = null, devices = devices) }
+        if (state.value.orders.isNotEmpty()) recomputeStats()
         emit(UiEvent.Message(if (alias.isBlank()) "已恢复默认名称" else "已保存别名"))
     }
 
@@ -477,6 +558,7 @@ class MainViewModel(
         settings.removeManualDevice(device.key)
         val devices = io { repo.decorate(recentDevices) }
         _state.update { it.copy(devices = devices, defaultDeviceKey = settings.defaultDeviceKey) }
+        if (state.value.orders.isNotEmpty()) recomputeStats()
         emit(UiEvent.Message("已移除「${device.displayName}」"))
     }
 
@@ -489,6 +571,7 @@ class MainViewModel(
             settings.addManualDevice(device)
             val devices = io { repo.decorate(recentDevices) }
             _state.update { it.copy(devices = devices) }
+            if (state.value.orders.isNotEmpty()) recomputeStats()
             emit(UiEvent.Message("已添加：${device.displayName}"))
         } catch (e: CancellationException) {
             throw e
@@ -512,7 +595,7 @@ class MainViewModel(
             it.copy(
                 rangeOrders = filtered,
                 statsSummary = Stats.summarize(filtered, it.normalPrice, it.hotPrice),
-                deviceStats = Stats.byDevice(filtered),
+                deviceStats = Stats.byDevice(filtered, it.devices),
                 weekTrend = Stats.last7Days(records),
             )
         }
@@ -543,6 +626,11 @@ class MainViewModel(
     }
 
     fun setAfterPayConsent(value: Boolean) {
+        if (!state.value.loggedIn) return
+        if (!settings.canPersistAfterPayConsent) {
+            emit(UiEvent.Error("当前登录缺少账号标识，请退出后重新登录再调整免密设置"))
+            return
+        }
         settings.afterPayConsented = value
         _state.update { it.copy(afterPayConsented = value) }
         emit(
@@ -558,18 +646,24 @@ class MainViewModel(
     }
 
     fun clearOrders() = launch {
-        if (state.value.syncingOrders) {
-            emit(UiEvent.Error("订单正在同步，请在同步后清空"))
+        if (!state.value.loggedIn || clearingOrders) return@launch
+        if (state.value.syncingOrders || state.value.sessionBusy) {
+            emit(UiEvent.Error("请等同步、接水或结算结束后再清空记录"))
             return@launch
         }
-        runCatching { repo.clearOrders() }
-            .onFailure {
-                emit(UiEvent.Error(errorText(it)))
-                return@launch
-            }
-        _state.update { it.copy(orders = emptyList()) }
-        recomputeStats()
-        emit(UiEvent.Message("已清空本地记录"))
+        clearingOrders = true
+        try {
+            repo.clearOrders()
+            _state.update { it.copy(orders = emptyList()) }
+            recomputeStats()
+            emit(UiEvent.Message("已清空本地记录"))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            emit(UiEvent.Error(errorText(e)))
+        } finally {
+            clearingOrders = false
+        }
     }
 
     // ---------- 内部工具 ----------
@@ -589,9 +683,19 @@ class MainViewModel(
         recomputeStats()
     }
 
-    private fun refreshSessions() = launch {
+    private fun canUseSessionActions(): Boolean =
+        state.value.loggedIn && !state.value.sessionBusy && !clearingOrders && pourJob?.isCompleted != false
+
+    private suspend fun refreshSessions(): List<PourSession> {
         val sessions = io { repo.sessions() }
         _state.update { it.copy(sessions = sessions) }
+        return sessions
+    }
+
+    private suspend fun refreshOrdersAndSessions(update: (UiState) -> UiState = { it }) {
+        val (orders, sessions) = io { repo.localOrders() to repo.sessions() }
+        _state.update { update(it).copy(orders = orders, sessions = sessions) }
+        recomputeStats()
     }
 
     private suspend fun <T> io(block: () -> T): T = withContext(Dispatchers.IO) { block() }

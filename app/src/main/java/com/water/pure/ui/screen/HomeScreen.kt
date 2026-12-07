@@ -4,6 +4,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -26,6 +28,7 @@ import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material.icons.outlined.WaterDrop
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -39,6 +42,10 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -57,9 +64,7 @@ import com.water.pure.ui.component.PouringPanel
 import com.water.pure.ui.component.ResultPanel
 import com.water.pure.ui.component.WaveGradientBackground
 import com.water.pure.ui.theme.LocalGlassColors
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import com.water.pure.util.DateFormats
 
 /**
  * 首页：接水主场景。
@@ -89,6 +94,32 @@ fun HomeScreen(
     modifier: Modifier = Modifier,
 ) {
     val glass = LocalGlassColors.current
+    var abandonTarget by remember { mutableStateOf<PourSession?>(null) }
+
+    abandonTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { abandonTarget = null },
+            shape = RoundedCornerShape(20.dp),
+            title = { Text("解除这条接水提醒？") },
+            text = {
+                Text(
+                    buildString {
+                        append("仅清除本机对「${target.deviceName}」的提醒记录，不会控制设备，也不会改变支付状态。")
+                        target.orderNo?.let { append("\n\n订单号：$it（解除后将不再在此处显示）") }
+                    },
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    abandonTarget = null
+                    onAbandonSession(target)
+                }) { Text("确认解除") }
+            },
+            dismissButton = {
+                TextButton(onClick = { abandonTarget = null }) { Text("取消") }
+            },
+        )
+    }
 
     Scaffold(
         modifier = modifier,
@@ -115,7 +146,7 @@ fun HomeScreen(
                         Spacer(Modifier.width(10.dp))
                         Column {
                             Text("纯净饮水", style = MaterialTheme.typography.titleLarge)
-                            if (!state.loggedIn) Text(
+                            if (!state.authChecking && !state.loggedIn) Text(
                                 text = "未登录",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -140,24 +171,28 @@ fun HomeScreen(
         },
         containerColor = MaterialTheme.colorScheme.background,
     ) { padding ->
-        PullToRefreshBox(
-            isRefreshing = state.loadingDevices || state.loadingBalance,
-            onRefresh = onRefresh,
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding),
-        ) {
+        if (state.authChecking) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding),
+            )
+            return@Scaffold
+        }
+
+        val listContent: @Composable () -> Unit = {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 // 余额 Hero（水波渐变）
-                if (state.loggedIn && state.balance != null) {
+                val balance = state.balance
+                if (state.loggedIn && balance != null) {
                     item(key = "hero") {
                         BalanceHero(
-                            ticket = state.balance!!.ticketText,
-                            points = state.balance!!.pointsText,
+                            ticket = balance.ticketText,
+                            points = balance.pointsText,
                             loading = state.loadingBalance,
                             updatedAt = state.balanceUpdatedAt,
                         )
@@ -167,16 +202,16 @@ fun HomeScreen(
                 // 未结算的接水会话：可能还在出水，也可能中断待补结算
                 items(
                     state.sessions,
-                    key = { "session_${it.startedAt}_${it.orderNo.orEmpty()}" },
+                    key = { "session_${it.localId}" },
                 ) { session ->
                     SessionCard(
                         session = session,
-                        settling = state.settlingOrderNo != null &&
-                            state.settlingOrderNo == session.orderNo,
+                        settling = state.settlingSessionId == session.localId,
                         checking = state.checkingSession,
+                        busy = state.sessionBusy,
                         onSettle = { onSettleSession(session) },
                         onCheck = { onCheckSession(session) },
-                        onAbandon = { onAbandonSession(session) },
+                        onAbandon = { abandonTarget = session },
                     )
                 }
 
@@ -260,7 +295,7 @@ fun HomeScreen(
                         items(state.devices, key = { "device_${it.key}" }) { device ->
                             DeviceCard(
                                 device = device,
-                                enabled = state.pouring == null,
+                                enabled = !state.sessionBusy,
                                 isDefault = device.key == state.defaultDeviceKey,
                                 onPour = { onRequestPour(device) },
                                 onEditAlias = { onEditAlias(device) },
@@ -274,32 +309,54 @@ fun HomeScreen(
                 item(key = "bottom_space") { Spacer(Modifier.height(16.dp)) }
             }
         }
+
+        if (state.loggedIn) {
+            PullToRefreshBox(
+                isRefreshing = state.loadingDevices || state.loadingBalance,
+                onRefresh = onRefresh,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding),
+            ) {
+                listContent()
+            }
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding),
+            ) {
+                listContent()
+            }
+        }
     }
 }
 
 /** 未结算会话卡片：把「中断」变成可操作的三件事 —— 核对 / 补结算 / 解除 */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SessionCard(
     session: PourSession,
     settling: Boolean,
     checking: Boolean,
+    busy: Boolean,
     onSettle: () -> Unit,
     onCheck: () -> Unit,
     onAbandon: () -> Unit,
 ) {
-    val stillRunning = session.phase != PourSession.Phase.STOPPED_UNSETTLED && session.isFresh()
+    val stillRunning = session.mayStillBeRunning()
 
     GlassCard {
         Column(Modifier.padding(16.dp)) {
             Text(
                 text = if (stillRunning) "「${session.deviceName}」可能还在出水"
-                else "「${session.deviceName}」有一笔接水没结算",
+                else "「${session.deviceName}」有一笔接水待核对",
                 style = MaterialTheme.typography.titleMedium,
             )
             Spacer(Modifier.height(4.dp))
             Text(
                 text = buildString {
-                    append("开始于 ").append(formatClock(session.startedAt))
+                    append(if (session.startedAt > 0) "开始于 ${DateFormats.formatClock(session.startedAt)}" else "开始时间未知")
                     session.orderNo?.let { append(" · 订单号 ").append(it) }
                     if (!session.settleable) append(" · 未取得订单号，无法补结算")
                 },
@@ -308,24 +365,39 @@ private fun SessionCard(
             )
             Spacer(Modifier.height(8.dp))
             Text(
-                text = if (stillRunning) {
-                    "请到机旁确认是否已停水。若已停水，点「补结算」生成账单。"
-                } else {
-                    "这笔接水在结算前被中断了。若设备已停水，点「补结算」生成账单；不确定时先「核对订单」。"
+                text = when {
+                    session.phase != PourSession.Phase.STOPPED_UNSETTLED ->
+                        "尚未确认停水，请到机旁或官方客户端核对。"
+                    session.settlementUncertain ->
+                        "无法确认是否已提交结算。请先核对订单，不要重复结算。"
+                    session.settlementOrderId != null ->
+                        "已取得账单编号。继续读取账单不会再次请求结算。"
+                    else -> "确认已停水后可补结算。不确定时先核对订单。"
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurface,
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (session.settleable) {
-                    TextButton(onClick = onSettle, enabled = !settling) {
-                        Text(if (settling) "结算中…" else "补结算")
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                if (session.canContinueSettlement) {
+                    TextButton(onClick = onSettle, enabled = !busy) {
+                        Text(
+                            when {
+                                settling -> "处理中…"
+                                session.settlementOrderId != null -> "读取账单"
+                                else -> "补结算"
+                            },
+                        )
                     }
-                    TextButton(onClick = onCheck, enabled = !checking && !settling) {
+                }
+                if (session.settleable && !stillRunning) {
+                    TextButton(onClick = onCheck, enabled = !busy) {
                         Text(if (checking) "核对中…" else "核对订单")
                     }
                 }
-                TextButton(onClick = onAbandon, enabled = !settling) { Text("我已核对，解除提醒") }
+                TextButton(onClick = onAbandon, enabled = !busy) { Text("我已核对，解除提醒") }
             }
         }
     }
@@ -370,7 +442,7 @@ private fun BalanceHero(
                 )
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    text = "小票余额",
+                    text = if (loading) "小票余额 · 刷新中" else "小票余额",
                     style = MaterialTheme.typography.labelLarge,
                     color = glass.onHero.copy(alpha = 0.9f),
                 )
@@ -387,7 +459,7 @@ private fun BalanceHero(
                 )
                 Spacer(Modifier.width(4.dp))
                 Text(
-                    text = if (loading) "···" else ticket,
+                    text = if (loading && ticket == "-") "···" else ticket,
                     style = MaterialTheme.typography.displaySmall,
                     color = glass.onHero,
                     fontWeight = FontWeight.Bold,
@@ -403,7 +475,7 @@ private fun BalanceHero(
             )
             if (updatedAt != null) {
                 Text(
-                    text = "更新于 ${formatClock(updatedAt)}",
+                    text = "更新于 ${DateFormats.formatClock(updatedAt)}",
                     style = MaterialTheme.typography.bodySmall,
                     color = glass.onHero.copy(alpha = 0.75f),
                 )
@@ -467,26 +539,28 @@ private fun DeviceCard(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        if (device.workStatus == 2) {
-                            AssistChip(
-                                onClick = {},
-                                enabled = false,
-                                label = { Text("使用中", style = MaterialTheme.typography.labelSmall) },
-                                colors = AssistChipDefaults.assistChipColors(
-                                    disabledLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                ),
-                            )
-                        }
-                        if (device.manual) {
-                            AssistChip(
-                                onClick = {},
-                                enabled = false,
-                                label = { Text("扫码添加", style = MaterialTheme.typography.labelSmall) },
-                                colors = AssistChipDefaults.assistChipColors(
-                                    disabledLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                ),
-                            )
+                    if (device.workStatus == 2 || device.manual) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (device.workStatus == 2) {
+                                AssistChip(
+                                    onClick = {},
+                                    enabled = false,
+                                    label = { Text("使用中", style = MaterialTheme.typography.labelSmall) },
+                                    colors = AssistChipDefaults.assistChipColors(
+                                        disabledLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    ),
+                                )
+                            }
+                            if (device.manual) {
+                                AssistChip(
+                                    onClick = {},
+                                    enabled = false,
+                                    label = { Text("扫码添加", style = MaterialTheme.typography.labelSmall) },
+                                    colors = AssistChipDefaults.assistChipColors(
+                                        disabledLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    ),
+                                )
+                            }
                         }
                     }
                 }
@@ -555,6 +629,3 @@ private fun DeviceCard(
         }
     }
 }
-
-private fun formatClock(millis: Long): String =
-    SimpleDateFormat("HH:mm", Locale.CHINA).format(Date(millis))

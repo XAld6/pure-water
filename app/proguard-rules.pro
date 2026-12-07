@@ -6,9 +6,34 @@
 -keep,allowobfuscation,allowshrinking class retrofit2.Response
 -keep,allowobfuscation,allowshrinking class kotlin.coroutines.Continuation
 
-# Gson 反射读取 DTO，同时兼容旧订单文件
--keep class com.water.pure.data.** { *; }
--keepclassmembers class com.water.pure.data.** { <init>(...); }
+# Retrofit 接口方法（动态代理反射）
+-keep interface com.water.pure.data.WaterApi { *; }
+
+# Gson TypeToken 与容错适配器
+-keep class * extends com.google.gson.reflect.TypeToken
+-keep public class * implements com.google.gson.TypeAdapterFactory
+
+# 仅保留 Gson 反射读写的 DTO 与本地持久化模型，
+# 允许 TokenStore / WaterRepository / SettlementGate 等业务类正常混淆与裁剪
+-keep class com.water.pure.data.ApiEnvelope { *; }
+-keep class com.water.pure.data.EmptyData { *; }
+-keep class com.water.pure.data.LoginData { *; }
+-keep class com.water.pure.data.DeviceItem { *; }
+-keep class com.water.pure.data.BalanceData { *; }
+-keep class com.water.pure.data.SkuData { *; }
+-keep class com.water.pure.data.ImeiData { *; }
+-keep class com.water.pure.data.UnlockData { *; }
+-keep class com.water.pure.data.SyncData { *; }
+-keep class com.water.pure.data.AfterPayCreatingData { *; }
+-keep class com.water.pure.data.OrderDetailData { *; }
+-keep class com.water.pure.data.TradeOrderItem { *; }
+-keep class com.water.pure.data.PromotionItem { *; }
+-keep class com.water.pure.data.PromotionSummary { *; }
+-keep class com.water.pure.data.OrderRecord { *; }
+-keep class com.water.pure.data.PourSession { *; }
+-keep class com.water.pure.data.PourSession$Phase { *; }
+-keep class com.water.pure.data.ScanData { *; }
+-keep class com.water.pure.data.OrderSummary { *; }
 
 # 移除线上日志（安全加固：杜绝 Token 落入 logcat）
 -assumenosideeffects class android.util.Log {

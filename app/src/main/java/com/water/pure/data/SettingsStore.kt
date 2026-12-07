@@ -11,12 +11,17 @@ import android.content.SharedPreferences
  * SharedPreferences 里的值类型可能与写入时不一致，直接 getFloat/getInt
  * 会抛 ClassCastException 导致启动闪退。
  */
-class SettingsStore(context: Context, private val accountScope: () -> String) {
+class SettingsStore internal constructor(
+    private val prefs: SharedPreferences,
+    private val accountScope: () -> String,
+) {
+    constructor(context: Context, accountScope: () -> String) : this(
+        context.getSharedPreferences("settings", Context.MODE_PRIVATE),
+        accountScope,
+    )
 
-    private val prefs: SharedPreferences =
-        context.getSharedPreferences("settings", Context.MODE_PRIVATE)
-
-    private fun scoped(key: String) = accountScope().let { if (it == "legacy") key else "${it}_$key" }
+    private fun scoped(key: String) =
+        accountScope().let { if (it == TokenStore.LEGACY_SCOPE) key else "${it}_$key" }
 
     // ---------- 账号级数据（按 scope 隔离） ----------
 
@@ -82,7 +87,7 @@ class SettingsStore(context: Context, private val accountScope: () -> String) {
      * 这里在登录成功后调用一次：只补缺失的 key，不覆盖当前账号已有的值。
      */
     fun migrateLegacy(scope: String) {
-        if (scope == "legacy" || scope.isBlank()) return
+        if (scope == TokenStore.LEGACY_SCOPE || scope.isBlank()) return
         runCatching {
             val editor = prefs.edit()
             var changed = false
@@ -116,16 +121,18 @@ class SettingsStore(context: Context, private val accountScope: () -> String) {
 
     /** 直饮水单价（元/升） */
     var normalPricePerLiter: Double
-        get() = safeFloat(KEY_NORMAL_PRICE, DEFAULT_NORMAL_PRICE).toDouble()
+        get() = safePrice(KEY_NORMAL_PRICE, DEFAULT_NORMAL_PRICE.toString().toDouble())
         set(value) {
-            runCatching { prefs.edit().putFloat(KEY_NORMAL_PRICE, value.toFloat()).apply() }
+            if (!value.isFinite() || value <= 0.0) return
+            runCatching { prefs.edit().putString(KEY_NORMAL_PRICE, value.toString()).apply() }
         }
 
     /** 开水单价（元/升） */
     var hotPricePerLiter: Double
-        get() = safeFloat(KEY_HOT_PRICE, DEFAULT_HOT_PRICE).toDouble()
+        get() = safePrice(KEY_HOT_PRICE, DEFAULT_HOT_PRICE.toString().toDouble())
         set(value) {
-            runCatching { prefs.edit().putFloat(KEY_HOT_PRICE, value.toFloat()).apply() }
+            if (!value.isFinite() || value <= 0.0) return
+            runCatching { prefs.edit().putString(KEY_HOT_PRICE, value.toString()).apply() }
         }
 
     /** 是否显示估算水量 */
@@ -142,19 +149,21 @@ class SettingsStore(context: Context, private val accountScope: () -> String) {
             runCatching { prefs.edit().putInt(KEY_THEME_MODE, value).apply() }
         }
 
-    /**
-     * 是否已明确同意「先享后付 / 小额免密支付」通道。
-     *
-     * 【为什么默认 false】
-     * 早期版本在每次接水前静默调用 `payChannelRoute/addUserAfterPayChannel`，
-     * 等于替用户开通了免密支付通道 —— 这是资金授权，必须由用户明示同意。
-     * 现在只有用户同意过才会调用；不同意时若解锁失败，会明确提示「需要先开通」。
-     */
+    /** 当前登录态是否有独立账号命名空间，能安全落盘免密授权 */
+    val canPersistAfterPayConsent: Boolean
+        get() = afterPayKey() != null
+
+    /** 免密支付授权只属于确认它的账号。旧版的全局开关不能证明谁授权过。 */
     var afterPayConsented: Boolean
-        get() = safeBoolean(KEY_AFTER_PAY_CONSENT, false)
+        get() = afterPayKey()?.let { safeBoolean(it, false) } ?: false
         set(value) {
-            runCatching { prefs.edit().putBoolean(KEY_AFTER_PAY_CONSENT, value).apply() }
+            val key = afterPayKey() ?: return
+            runCatching { prefs.edit().putBoolean(key, value).apply() }
         }
+
+    private fun afterPayKey(): String? = accountScope()
+        .takeUnless { it.isBlank() || it == TokenStore.LEGACY_SCOPE }
+        ?.let { "${it}_$KEY_AFTER_PAY_CONSENT" }
 
     /** 是否使用积分抵扣（关闭后接水不再携带积分优惠） */
     var usePoints: Boolean
@@ -179,11 +188,19 @@ class SettingsStore(context: Context, private val accountScope: () -> String) {
         default
     }
 
-    private fun safeFloat(key: String, default: Float): Float = try {
-        prefs.getFloat(key, default)
-    } catch (e: Throwable) {
-        runCatching { prefs.edit().remove(key).apply() }
-        default
+    /** 兼容读取旧版 Float 与新版 String 单价，避免 0.2f -> Double 精度漂移 */
+    private fun safePrice(key: String, default: Double): Double {
+        val raw = runCatching { prefs.all[key] }.getOrNull() ?: return default
+        val parsed = when (raw) {
+            is String -> raw.toDoubleOrNull()
+            is Float -> raw.toString().toDoubleOrNull()
+            is Number -> raw.toDouble()
+            else -> {
+                runCatching { prefs.edit().remove(key).apply() }
+                null
+            }
+        }
+        return parsed?.takeIf { it.isFinite() && it > 0.0 } ?: default
     }
 
     private fun safeBoolean(key: String, default: Boolean): Boolean = try {
@@ -210,7 +227,7 @@ class SettingsStore(context: Context, private val accountScope: () -> String) {
 
         /** 设备名是否表示开水设备 */
         fun isHotWater(deviceName: String): Boolean {
-            val n = deviceName.lowercase()
+            val n = deviceName.lowercase(java.util.Locale.ROOT)
             return listOf("开水", "热水", "沸腾", "hot", "boil").any { n.contains(it) }
         }
     }

@@ -58,10 +58,10 @@ class HeaderInterceptor : Interceptor {
                 builder.header("Authorization", token)
             }
 
-            if ((0 until form.size).any { form.value(it).contains('+') }) {
+            if ((0 until form.size).any { form.name(it).contains('+') || form.value(it).contains('+') }) {
                 val encoded = (0 until form.size).joinToString("&") { index ->
-                    val name = URLEncoder.encode(form.name(index), "UTF-8")
-                    val value = URLEncoder.encode(form.value(index), "UTF-8")
+                    val name = encodeFormComponent(form.name(index))
+                    val value = encodeFormComponent(form.value(index))
                     "$name=$value"
                 }
                 builder.method(original.method, encoded.toRequestBody(FORM_MEDIA_TYPE))
@@ -71,7 +71,11 @@ class HeaderInterceptor : Interceptor {
         return chain.proceed(builder.build())
     }
 
-    private companion object {
+    internal companion object {
         val FORM_MEDIA_TYPE = "application/x-www-form-urlencoded;charset=UTF-8".toMediaType()
+
+        /** 与 OkHttp 保持空格用 %20，同时将 + 编码为 %2B，避免服务端把 + 解成空格 */
+        fun encodeFormComponent(value: String): String =
+            URLEncoder.encode(value, "UTF-8").replace("+", "%20")
     }
 }

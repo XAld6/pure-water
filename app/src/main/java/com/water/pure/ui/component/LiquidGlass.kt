@@ -1,6 +1,5 @@
 package com.water.pure.ui.component
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -51,8 +50,11 @@ fun LiquidGlass(
     shape: Shape = RoundedCornerShape(cornerRadius),
     content: @Composable BoxScope.() -> Unit,
 ) {
-    val highlightColor = Color.White.copy(alpha = 0.9f)
-    val shadeColor = Color.Black.copy(alpha = 0.10f)
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val highlightColor = Color.White.copy(alpha = if (isDark) 0.20f else 0.85f)
+    val midHighlightColor = Color.White.copy(alpha = if (isDark) 0.07f else 0.25f)
+    val shadeColor = Color.Black.copy(alpha = if (isDark) 0.28f else 0.10f)
+    val sheenColor = Color.White.copy(alpha = if (isDark) 0.08f else 0.32f)
 
     Box(
         modifier = modifier
@@ -63,29 +65,31 @@ fun LiquidGlass(
                 width = 1.dp,
                 brush = Brush.verticalGradient(
                     0f to highlightColor,
-                    0.5f to Color.White.copy(alpha = 0.25f),
+                    0.5f to midHighlightColor,
                     1f to shadeColor,
                 ),
                 shape = shape,
             )
             .drawWithContent {
                 drawContent()
-                // 内缘光晕：让表面有厚度
+                // 内缘光晕：让表面有厚度；尺寸与圆角做非负保护防止折叠动画异常
                 val strokeWidth = 12.dp.toPx()
-                drawRoundRect(
-                    brush = Brush.verticalGradient(
-                        0f to Color.White.copy(alpha = 0.35f),
-                        0.3f to Color.Transparent,
-                        1f to Color.Transparent,
-                    ),
-                    size = Size(size.width - strokeWidth, size.height - strokeWidth),
-                    topLeft = Offset(strokeWidth / 2, strokeWidth / 2),
-                    cornerRadius = CornerRadius(
-                        cornerRadius.toPx() - strokeWidth / 2,
-                        cornerRadius.toPx() - strokeWidth / 2,
-                    ),
-                    style = Stroke(width = strokeWidth),
-                )
+                val innerWidth = (size.width - strokeWidth).coerceAtLeast(0f)
+                val innerHeight = (size.height - strokeWidth).coerceAtLeast(0f)
+                if (innerWidth > 0f && innerHeight > 0f) {
+                    val innerRadius = (cornerRadius.toPx() - strokeWidth / 2f).coerceAtLeast(0f)
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(
+                            0f to sheenColor,
+                            0.3f to Color.Transparent,
+                            1f to Color.Transparent,
+                        ),
+                        size = Size(innerWidth, innerHeight),
+                        topLeft = Offset(strokeWidth / 2f, strokeWidth / 2f),
+                        cornerRadius = CornerRadius(innerRadius, innerRadius),
+                        style = Stroke(width = strokeWidth),
+                    )
+                }
             },
         content = content,
     )
@@ -109,15 +113,16 @@ fun LiquidGlassButton(
     content: @Composable BoxScope.() -> Unit,
 ) {
     val shape = RoundedCornerShape(18.dp)
-    val baseColor = if (enabled) accent else accent.copy(alpha = 0.38f)
-    val contentColor = if (accent.luminance() > 0.45f) Color(0xFF00263A) else Color.White
+    val containerColor = if (enabled) accent.copy(alpha = 0.92f) else accent.copy(alpha = 0.38f)
+    val baseContentColor = if (accent.luminance() > 0.45f) Color(0xFF00263A) else Color.White
+    val contentColor = if (enabled) baseContentColor else baseContentColor.copy(alpha = 0.60f)
 
     androidx.compose.material3.Surface(
         onClick = onClick,
         enabled = enabled,
         modifier = modifier,
         shape = shape,
-        color = baseColor.copy(alpha = 0.92f),
+        color = containerColor,
         contentColor = contentColor,
     ) {
         Box(
@@ -125,8 +130,8 @@ fun LiquidGlassButton(
                 .border(
                     width = 1.dp,
                     brush = Brush.verticalGradient(
-                        0f to Color.White.copy(alpha = 0.55f),
-                        0.5f to Color.White.copy(alpha = 0.12f),
+                        0f to Color.White.copy(alpha = if (enabled) 0.55f else 0.22f),
+                        0.5f to Color.White.copy(alpha = if (enabled) 0.12f else 0.06f),
                         1f to Color.Black.copy(alpha = 0.12f),
                     ),
                     shape = shape,

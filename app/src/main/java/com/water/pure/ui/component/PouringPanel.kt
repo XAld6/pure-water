@@ -29,17 +29,20 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.water.pure.data.PourStep
 import com.water.pure.ui.PouringState
 import com.water.pure.ui.theme.LocalGlassColors
 import com.water.pure.util.DurationFormat
+import java.util.Locale
 
 /**
  * 接水进行中面板。
@@ -59,6 +62,17 @@ fun PouringPanel(
     modifier: Modifier = Modifier,
 ) {
     val glass = LocalGlassColors.current
+    val view = LocalView.current
+    val canCancel = state.step != PourStep.Settling &&
+        state.step != PourStep.LoadingDetail &&
+        state.step != PourStep.Done
+
+    // 接水期间保持屏幕常亮，避免息屏后轮询被国产 ROM 挂起或错过停水确认
+    DisposableEffect(view) {
+        val previous = view.keepScreenOn
+        view.keepScreenOn = true
+        onDispose { view.keepScreenOn = previous }
+    }
 
     Box(
         modifier = modifier
@@ -136,6 +150,15 @@ fun PouringPanel(
             Spacer(Modifier.height(20.dp))
 
             if (state.step == PourStep.ConfirmStopped) {
+                if (state.weakEvidence) {
+                    Text(
+                        text = "未取得本笔订单标识（仅根据设备已停水判断），请先在机旁确认已停水再结算。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = glass.onHero,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                }
                 Button(
                     onClick = onConfirmStopped,
                     modifier = Modifier.fillMaxWidth(),
@@ -148,27 +171,30 @@ fun PouringPanel(
                     Text("已停水，继续结算", fontWeight = FontWeight.SemiBold)
                 }
                 Spacer(Modifier.height(8.dp))
+                val secondsLeft = state.confirmSecondsLeft ?: 90
                 Text(
-                    text = "若 90 秒内没有确认，将自动继续结算（金额以服务端计量为准）。",
+                    text = "若 ${secondsLeft} 秒内没有确认，将自动继续结算（金额以服务端计量为准）。",
                     style = MaterialTheme.typography.bodySmall,
                     color = glass.onHero.copy(alpha = 0.8f),
                 )
                 Spacer(Modifier.height(8.dp))
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-            ) {
-                TextButton(onClick = onCancel) {
-                    Icon(
-                        imageVector = Icons.Filled.Stop,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                        tint = glass.onHero,
-                    )
-                    Spacer(Modifier.size(4.dp))
-                    Text("停止等待", color = glass.onHero)
+            if (canCancel) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    TextButton(onClick = onCancel, enabled = !state.cancelling) {
+                        Icon(
+                            imageVector = Icons.Filled.Stop,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                            tint = glass.onHero,
+                        )
+                        Spacer(Modifier.size(4.dp))
+                        Text(if (state.cancelling) "正在停止…" else "停止等待", color = glass.onHero)
+                    }
                 }
             }
         }
@@ -274,7 +300,7 @@ fun ResultPanel(
             if (ticketCost != "-") DataRow("小票抵扣", "¥$ticketCost")
             DataRow("接水时长", DurationFormat.formatDuration(durationSeconds))
             if (showLiters && liters != null) {
-                DataRow("估算水量", "约 %.2f 升".format(liters))
+                DataRow("估算水量", "约 %.2f 升".format(Locale.ROOT, liters))
             }
             if (originPrice != "-") {
                 DataRow("订单原价", "¥$originPrice")

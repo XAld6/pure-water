@@ -7,12 +7,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Info
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -51,13 +49,15 @@ fun PourConfirmDialog(
 ) {
     var allowAfterPay by remember(device.key) { mutableStateOf(afterPayConsented) }
     var points by remember(device.key) { mutableStateOf(usePoints) }
+    val ticketCents = balance?.ticketCents
+    val noUsableBalance = ticketCents != null && ticketCents <= 0L && !points
 
     AlertDialog(
         onDismissRequest = onDismiss,
         shape = RoundedCornerShape(24.dp),
         title = { Text("开始接水") },
         text = {
-            Column {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                 Text(
                     text = device.displayName,
                     style = MaterialTheme.typography.titleMedium,
@@ -97,16 +97,27 @@ fun PourConfirmDialog(
 
                 SwitchRow(
                     title = "同意使用先享后付通道",
-                    description = "接水需要平台的小额免密支付通道。只有打开这个开关，本应用才会向平台申请开通；" +
-                        "你随时可以在支付宝「支付设置 → 免密支付/自动扣款」里关闭。" +
-                        "若关闭后解锁失败提示需要开通，可回到这里打开。",
+                    description = "开启后，本次接水会向平台申请开通小额免密支付，并为当前账号记住这个选择。" +
+                        "关闭只是不再申请；若已在支付平台签约，请到支付平台管理协议。",
                     checked = allowAfterPay,
                     onCheckedChange = { allowAfterPay = it },
                 )
+
+                if (noUsableBalance) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = "小票余额为 0 且已关闭积分抵扣，无法接水。请开启积分抵扣或先到官方客户端充值。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
             }
         },
         confirmButton = {
-            TextButton(onClick = { onConfirm(allowAfterPay, points) }) { Text("开始接水") }
+            TextButton(
+                onClick = { onConfirm(allowAfterPay, points) },
+                enabled = !noUsableBalance,
+            ) { Text("开始接水") }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("取消") }
@@ -136,24 +147,5 @@ private fun SwitchRow(
             )
         }
         Switch(checked = checked, onCheckedChange = onCheckedChange)
-    }
-}
-
-/** 支付通道说明卡（设置页复用） */
-@Composable
-fun PaymentNotice(text: String, modifier: Modifier = Modifier) {
-    Row(modifier = modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-        Icon(
-            imageVector = Icons.Outlined.Info,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(18.dp),
-        )
-        Spacer(Modifier.size(8.dp))
-        Text(
-            text = text,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
     }
 }

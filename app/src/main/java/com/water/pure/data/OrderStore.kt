@@ -1,95 +1,88 @@
 package com.water.pure.data
 
 import android.content.Context
+import android.content.SharedPreferences
 
-/**
- * 本地订单历史（SharedPreferences 持久化）。
- *
- * 相比原项目（上限 50 条、无统计能力）：
- *  - 提升到 500 条，足以覆盖一个学期的用水记录；
- *  - 附带设备标识与耗时，为消费统计与习惯分析提供数据基础；
- *  - **写入失败不再抛异常**：内容会进入待写队列，下次启动/读取时自动重放，
- *    避免「结算成功但本地没记录 → 接水标记残留 → 后续接水被锁死」的连锁故障。
- *
- * 解析与合并逻辑全部在 [OrderCodec]（纯函数，可单测）。
- */
-class OrderStore(context: Context) {
+/** 本地订单历史。写盘失败时保留进程内的最新快照，不把它当成已保存。 */
+class OrderStore internal constructor(private val prefs: SharedPreferences) {
+    constructor(context: Context) : this(context.getSharedPreferences("order_history", Context.MODE_PRIVATE))
 
-    private val prefs = context.getSharedPreferences("order_history", Context.MODE_PRIVATE)
+    private val pending = mutableMapOf<String, List<OrderRecord>>()
 
-    /** 读取历史。永不抛异常；坏行只丢自己。 */
     @Synchronized
     fun list(scope: String): List<OrderRecord> {
-        flushPending(scope)
-        return OrderCodec.parse(prefs.getString(key(scope), null))
+        val records = snapshot(scope)
+        if (scope in pending || read(queueKey(scope)) != null) write(scope, records)
+        return records
     }
 
-    /**
-     * 追加一条记录。
-     *
-     * @return true 表示数据已安全落盘（直接写入成功，或已进待写队列等待重放）；
-     *         false 表示两者都失败，调用方应当提示用户并保留会话以便重试。
-     */
+    /** @return 是否确认写盘；失败时数据仍可在本次运行内读取，下次读取会重试。 */
     @Synchronized
     fun add(scope: String, record: OrderRecord): Boolean {
-        val previous = OrderCodec.parse(prefs.getString(key(scope), null))
+        val previous = snapshot(scope)
         val next = OrderCodec.normalize(previous.filterNot { it.orderNo == record.orderNo } + record)
         return write(scope, next)
     }
 
-    /**
-     * 合并服务端订单（补齐本地缺失的历史，解决换手机后记录丢失）。
-     *
-     * @return 新增了多少条本地此前没有的订单
-     */
+    /** 合并服务端记录，并返回已保存的新增条数。 */
     @Synchronized
     fun merge(scope: String, records: List<OrderRecord>): Int {
         if (records.isEmpty()) return 0
-        val previous = OrderCodec.parse(prefs.getString(key(scope), null))
+        val previous = snapshot(scope)
         val previousIds = previous.mapTo(HashSet()) { it.orderNo }
 
-        // 认领旧版本写在「无账号命名空间」里的历史行
-        val legacy = OrderCodec.parse(prefs.getString(KEY_ORDERS, null))
-            .filter { it.orderNo !in previousIds }
+        // 旧版未按账号划分的订单，只在服务器确认属于当前账号时认领。
+        val legacy = OrderCodec.parse(read(KEY_ORDERS)).filter { it.orderNo !in previousIds }
         val adopted = OrderCodec.adoptLegacy(legacy, records)
-
         val merged = OrderCodec.merge(previous + adopted, records)
-        write(scope, merged)
+        if (!write(scope, merged)) {
+            throw AppError.Business("已读取服务端订单，但本地保存失败，请检查存储空间后重试")
+        }
         return merged.count { it.orderNo !in previousIds }
-    }
-
-    /** 把待写队列重放回主存储。 */
-    @Synchronized
-    fun flushPending(scope: String): Boolean {
-        val queued = prefs.getString(queueKey(scope), null) ?: return true
-        return runCatching {
-            prefs.edit().putString(key(scope), queued).remove(queueKey(scope)).commit()
-        }.getOrDefault(false)
     }
 
     @Synchronized
     fun clear(scope: String) {
-        runCatching { prefs.edit().remove(key(scope)).remove(queueKey(scope)).commit() }
+        val previous = snapshot(scope)
+        if (!commit { remove(key(scope)); remove(queueKey(scope)) }) {
+            // SharedPreferences 可能只删了内存副本，恢复历史，不在稍后自动补做删除。
+            write(scope, previous)
+            throw AppError.Business("未能清空本地订单，请检查存储空间后重试")
+        }
+        pending.remove(scope)
+    }
+
+    private fun snapshot(scope: String): List<OrderRecord> {
+        pending[scope]?.let { return it }
+        val main = OrderCodec.parse(read(key(scope)))
+        // 兼容旧版队列；保留两个快照中的独有记录，避免旧快照覆盖新订单。
+        val queued = read(queueKey(scope)) ?: return main
+        return OrderCodec.merge(main, OrderCodec.parse(queued))
     }
 
     private fun write(scope: String, records: List<OrderRecord>): Boolean {
-        val json = OrderCodec.encode(records)
-        val ok = runCatching { prefs.edit().putString(key(scope), json).commit() }.getOrDefault(false)
-        if (ok) {
-            runCatching { prefs.edit().remove(queueKey(scope)).commit() }
-            return true
+        val committed = commit {
+            putString(key(scope), OrderCodec.encode(records))
+            remove(queueKey(scope))
         }
-        // 主写入失败（存储满 / ROM 限制）：排队等待重放，读取时会自动 flush
-        return runCatching { prefs.edit().putString(queueKey(scope), json).commit() }
-            .getOrDefault(false)
+        if (committed) pending.remove(scope) else pending[scope] = records
+        return committed
     }
 
-    private fun key(scope: String) = if (scope == LEGACY_SCOPE) KEY_ORDERS else "orders_$scope"
+    private fun commit(block: SharedPreferences.Editor.() -> Unit): Boolean =
+        runCatching {
+            val editor = prefs.edit()
+            editor.block()
+            editor.commit()
+        }.getOrDefault(false)
+
+    private fun read(key: String): String? = runCatching { prefs.getString(key, null) }.getOrNull()
+
+    private fun key(scope: String) = if (scope == TokenStore.LEGACY_SCOPE) KEY_ORDERS else "orders_$scope"
 
     private fun queueKey(scope: String) = "queue_$scope"
 
     private companion object {
         const val KEY_ORDERS = "orders"
-        const val LEGACY_SCOPE = "unassigned"
     }
 }

@@ -57,15 +57,19 @@ object OrderCodec {
      * 合并服务端记录。
      *
      * 本地行优先保留（本地有原价/抵扣/时长等更细的字段），
-     * 只在本地缺实付金额时用服务端补齐；服务端新增的订单追加进来。
+     * 缺失的实付金额或时间由服务端补齐；服务端新增的订单追加进来。
      */
     fun merge(previous: List<OrderRecord>, incoming: List<OrderRecord>): List<OrderRecord> {
         if (incoming.isEmpty()) return normalize(previous)
         val byNumber = incoming.associateBy { it.orderNo }
         val enriched = previous.map { local ->
-            val remote = byNumber[local.orderNo]
-            if (local.payPrice == null && remote?.payPrice != null) local.copy(payPrice = remote.payPrice)
-            else local
+            val remote = byNumber[local.orderNo] ?: return@map local
+            val useRemoteTime = local.timeUnknown && !remote.timeUnknown
+            local.copy(
+                payPrice = if (local.paidYuan == null && remote.paidYuan != null) remote.payPrice else local.payPrice,
+                completedAt = if (useRemoteTime) remote.completedAt else local.completedAt,
+                timeUnknown = local.timeUnknown && !useRemoteTime,
+            )
         }
         return normalize(enriched + incoming)
     }
@@ -105,7 +109,7 @@ object OrderCodec {
             .orEmpty()
 
         val completedAt = text("completedAt")?.toLongOrNull()
-        val timeUnknown = text("timeUnknown")?.toBooleanStrictOrNull() ?: (completedAt == null)
+            ?.takeUnless { text("timeUnknown")?.toBooleanStrictOrNull() == true }
 
         return OrderRecord(
             orderNo = orderNo,
@@ -119,7 +123,7 @@ object OrderCodec {
             completedAt = completedAt ?: 0L,
             durationSeconds = text("durationSeconds")?.toLongOrNull() ?: 0L,
             payPrice = text("payPrice"),
-            timeUnknown = timeUnknown,
+            timeUnknown = completedAt == null,
         )
     }
 }

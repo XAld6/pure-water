@@ -44,6 +44,7 @@ import com.water.pure.ui.component.LiquidGlassButton
 import com.water.pure.ui.component.MascotState
 import com.water.pure.ui.component.WaterMascot
 import com.water.pure.ui.theme.LocalGlassColors
+import com.water.pure.util.SmsCodeExtractor
 
 /**
  * 登录视图。
@@ -189,11 +190,12 @@ fun LoginView(
                     OutlinedTextField(
                         value = state.code,
                         onValueChange = { raw ->
-                            // 直接粘贴短信原文（「验证码 123456，5 分钟内有效」）也能提取出数字
-                            val digits = raw.filter { it.isDigit() }.take(6)
+                            // 兼容粘贴完整短信原文，优先提取独立 4–6 位验证码，避免混入「5 分钟」等数字
+                            val digits = SmsCodeExtractor.extract(raw)
+                            val changed = digits != state.code
                             onCodeChange(digits)
-                            // 填满 6 位自动提交，省一次点击
-                            if (digits.length == 6 && !state.loggingIn && state.phone.length == 11) {
+                            // 填满 6 位自动提交，省一次点击；内容未变化时不重复提交
+                            if (changed && digits.length == 6 && !state.loggingIn && state.phone.length == 11) {
                                 onLogin()
                             }
                         },

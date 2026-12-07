@@ -1,8 +1,13 @@
 package com.water.pure.data
 
+import com.google.gson.Gson
 import com.google.gson.GsonBuilder
+import com.google.gson.JsonElement
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import retrofit2.HttpException
@@ -31,6 +36,8 @@ class WaterRepository(
     private val settings: SettingsStore,
 ) {
 
+    private val settlementGate = SettlementGate(sessionStore)
+
     /**
      * 网络栈懒加载：OkHttp / Retrofit / Gson 的构造推迟到首次真正发请求时。
      *
@@ -51,18 +58,10 @@ class WaterRepository(
             .addInterceptor(HeaderInterceptor())
             .build()
 
-        // 使用 Gson：无需 kotlin-reflect，R8 混淆后依然稳定。
-        // 注册容错适配器：服务端返回体结构不一致时（null/空对象/空数组/数字当字符串）
-        // 不应导致解析失败 —— 这会表现为「点获取验证码没反应」。
-        val gson = GsonBuilder()
-            .setLenient()
-            .registerTypeAdapterFactory(LenientTypeAdapterFactory())
-            .create()
-
         Retrofit.Builder()
             .baseUrl(ApiConfig.BASE_URL)
             .client(client)
-            .addConverterFactory(GsonConverterFactory.create(gson))
+            .addConverterFactory(GsonConverterFactory.create(lenientGson))
             .build()
             .create(WaterApi::class.java)
     }
@@ -146,14 +145,16 @@ class WaterRepository(
         onStep: suspend (PourStep) -> Unit,
         onTick: suspend (Long) -> Unit,
         confirmStopped: suspend () -> Unit,
+        onWeakEvidence: suspend () -> Unit = {},
     ): PourResult = guard {
         val scope = tokenStore.scope
         val token = requireToken()
         val goodsId = device.key.takeIf { it.isNotBlank() } ?: error("该设备缺少标识，无法启动")
+        disk { sessionStore.requireNoActive(scope) }
 
         onStep(PourStep.FetchingSku)
         val skuId = api.skus(goodsId = goodsId, token = token).requireData()
-            .firstOrNull()?.skuId ?: error("未获取到设备规格")
+            .firstOrNull()?.skuId?.takeIf { it.isNotBlank() } ?: error("未获取到设备规格")
 
         onStep(PourStep.FetchingImei)
         val imei = api.details(goodsId = goodsId, token = token).requireData().imei
@@ -167,27 +168,24 @@ class WaterRepository(
         api.checkLocation(imei = imei, token = token).ensureSuccess()
 
         onStep(PourStep.Unlocking)
-        // 会话必须先落盘：解锁请求一旦发出，就可能已经在设备上生效
-        sessionStore.begin(scope, device.key, device.displayName)
-        val orderNo = try {
-            val unlock = api.unlock(
-                skuId = skuId,
-                promotions = Promotions.build(usePoints),
-                token = token,
-            ).requireData()
-            val number = unlock.orderNo ?: error("设备未返回订单号")
-            sessionStore.attachOrder(scope, number, skuId)
-            number
-        } catch (e: Throwable) {
-            // 解锁失败：会话不再阻塞后续接水，但保留提示供用户核对
-            sessionStore.markStopped(scope)
-            throw e
+        // 即使超时、取消或没拿到订单号，设备也可能已启动，保留 STARTING 待核对。
+        val session = disk { sessionStore.begin(scope, device.key, device.displayName) }
+        val orderNo = api.unlock(
+            skuId = skuId,
+            promotions = Promotions.build(usePoints),
+            token = token,
+        ).requireData().orderNo?.takeIf { it.isNotBlank() } ?: error("设备未返回订单号，请到机旁核对")
+        withContext(NonCancellable + Dispatchers.IO) {
+            sessionStore.attachOrder(scope, session.localId, orderNo, skuId)
         }
 
         onStep(PourStep.Running)
         val monitor = PourMonitor(orderNo)
-        val durationSeconds = awaitStop(monitor, skuId, token, onTick)
-        sessionStore.markStopped(scope, durationSeconds)
+        val observation = awaitStop(monitor, skuId, token, initialElapsedSeconds = 0L, onTick = onTick)
+        withContext(NonCancellable + Dispatchers.IO) {
+            sessionStore.markStopped(scope, session.localId, observation.durationSeconds)
+        }
+        if (observation.weakEvidence) onWeakEvidence()
 
         onStep(PourStep.ConfirmStopped)
         val confirmed = withTimeoutOrNull(CONFIRM_TIMEOUT_MS) { confirmStopped() } != null
@@ -195,12 +193,11 @@ class WaterRepository(
         onStep(PourStep.Settling)
         val result = settle(
             scope = scope,
-            orderNo = orderNo,
-            deviceKey = device.key,
-            deviceName = device.goodsName?.takeIf { it.isNotBlank() } ?: "饮水设备",
-            durationSeconds = durationSeconds,
+            localId = session.localId,
             token = token,
             autoConfirmed = !confirmed,
+            deviceName = device.goodsName?.takeIf { it.isNotBlank() },
+            onStep = onStep,
         )
         onStep(PourStep.Done)
         result
@@ -209,23 +206,35 @@ class WaterRepository(
     /**
      * 恢复一次仍在进行中的接水（App 被杀 / 切后台后重新打开）。
      *
-     * 只有「会话仍然新鲜 + 已知订单号与规格」才能恢复；否则应走 [settleSession]。
+     * 只有新鲜且有订单号与规格的运行中会话才能恢复。
      */
     suspend fun resume(
         session: PourSession,
         onStep: suspend (PourStep) -> Unit,
         onTick: suspend (Long) -> Unit,
         confirmStopped: suspend () -> Unit,
+        onWeakEvidence: suspend () -> Unit = {},
     ): PourResult = guard {
         val scope = tokenStore.scope
         val token = requireToken()
-        val orderNo = session.orderNo ?: error("缺少订单号，无法恢复这次接水")
-        val skuId = session.skuId ?: error("缺少设备规格，无法恢复这次接水")
+        val current = disk { sessionStore.find(scope, session.localId) }
+            ?.takeIf { it.phase == PourSession.Phase.RUNNING && it.mayStillBeRunning() }
+            ?: error("这笔接水会话已变化，请刷新后再试")
+        val orderNo = current.orderNo ?: error("缺少订单号，无法恢复这次接水")
+        val skuId = current.skuId ?: error("缺少设备规格，无法恢复这次接水")
+        val initialElapsed = if (current.startedAt > 0L) {
+            ((System.currentTimeMillis() - current.startedAt) / 1000L).coerceIn(0L, MAX_POUR_SECONDS)
+        } else {
+            current.durationSeconds.coerceAtLeast(0L)
+        }
 
         onStep(PourStep.Running)
         val monitor = PourMonitor(orderNo)
-        val durationSeconds = awaitStop(monitor, skuId, token, onTick)
-        sessionStore.markStopped(scope, durationSeconds)
+        val observation = awaitStop(monitor, skuId, token, initialElapsedSeconds = initialElapsed, onTick = onTick)
+        withContext(NonCancellable + Dispatchers.IO) {
+            sessionStore.markStopped(scope, current.localId, observation.durationSeconds)
+        }
+        if (observation.weakEvidence) onWeakEvidence()
 
         onStep(PourStep.ConfirmStopped)
         val confirmed = withTimeoutOrNull(CONFIRM_TIMEOUT_MS) { confirmStopped() } != null
@@ -233,12 +242,10 @@ class WaterRepository(
         onStep(PourStep.Settling)
         val result = settle(
             scope = scope,
-            orderNo = orderNo,
-            deviceKey = session.deviceKey,
-            deviceName = session.deviceName,
-            durationSeconds = durationSeconds,
+            localId = current.localId,
             token = token,
             autoConfirmed = !confirmed,
+            onStep = onStep,
         )
         onStep(PourStep.Done)
         result
@@ -250,48 +257,55 @@ class WaterRepository(
      * 结算动作会真实扣款，因此必须由用户点击触发，不能自动执行。
      */
     suspend fun settleSession(session: PourSession): PourResult = guard {
-        val orderNo = session.orderNo
-            ?: error("这笔接水没有记录到订单号，无法补结算，请到官方客户端核对")
         val scope = tokenStore.scope
         val token = requireToken()
-        settle(
-            scope = scope,
-            orderNo = orderNo,
-            deviceKey = session.deviceKey,
-            deviceName = session.deviceName,
-            durationSeconds = session.durationSeconds,
-            token = token,
-            autoConfirmed = true,
-        )
+        settle(scope, session.localId, token, autoConfirmed = false)
     }
 
-    /**
-     * 向服务端确认这笔订单是否已经结算（只读，不扣款）。
-     *
-     * @return true 表示服务端已有这笔订单，会话已自动消掉
-     */
-    suspend fun checkSessionSettled(session: PourSession): Boolean = guard {
-        val orderNo = session.orderNo ?: return@guard false
+    /** 只读核对最近订单；没查到不代表没有结算。 */
+    suspend fun reconcileSessions(sessions: List<PourSession>): Set<String> = guard {
         val scope = tokenStore.scope
+        val targets = sessions.mapTo(HashSet()) { it.localId }
+        val candidates = disk {
+            sessionStore.sessions(scope).filter {
+                it.localId in targets && it.settleable && !it.mayStillBeRunning()
+            }
+        }
+        if (candidates.isEmpty()) return@guard emptySet()
         val token = requireToken()
-        val rows = parseOrderList(api.orderList(page = 1, token = token).requireData())
-        val matched = rows.firstOrNull { it.orderNo == orderNo } ?: return@guard false
-        orderStore.merge(scope, listOf(matched.toRecord()))
-        sessionStore.resolve(scope, orderNo)
-        true
+        val rows = parseOrderList(api.orderList(page = 1, token = token).requireData()).items
+            .filter { !it.orderNo.isNullOrBlank() }
+            .associateBy { it.orderNo }
+        val matched = candidates.mapNotNull { candidate ->
+            rows[candidate.orderNo]?.let { summary ->
+                val base = summary.toRecord()
+                val enriched = base.copy(
+                    deviceKey = candidate.deviceKey.ifBlank { base.deviceKey },
+                    goodsName = base.goodsName.takeUnless { it == "饮水设备" } ?: candidate.deviceName,
+                    durationSeconds = candidate.durationSeconds.coerceAtLeast(base.durationSeconds),
+                )
+                candidate.localId to enriched
+            }
+        }
+        // 列表只能证明有订单记录，不能证明已支付，也不应丢掉读取账单所需的会话。
+        disk { orderStore.merge(scope, matched.map { it.second }) }
+        matched.mapTo(mutableSetOf()) { it.first }
     }
 
-    /** 轮询直到设备停止工作，返回本次接水耗时（秒） */
+    /** 轮询直到设备停止工作，返回本次接水耗时（秒）与是否依赖弱证据 */
     private suspend fun awaitStop(
         monitor: PourMonitor,
         skuId: String,
         token: String,
+        initialElapsedSeconds: Long = 0L,
         onTick: suspend (Long) -> Unit,
-    ): Long {
+    ): StopObservation {
+        val baseSeconds = initialElapsedSeconds.coerceAtLeast(0L)
+        if (baseSeconds > 0L) onTick(baseSeconds)
         val startedAt = android.os.SystemClock.elapsedRealtime()
         while (true) {
             delay(POLL_INTERVAL_MS)
-            val elapsed = (android.os.SystemClock.elapsedRealtime() - startedAt) / 1000
+            val elapsed = baseSeconds + (android.os.SystemClock.elapsedRealtime() - startedAt) / 1000L
             onTick(elapsed)
 
             if (elapsed > MAX_POUR_SECONDS) {
@@ -304,7 +318,8 @@ class WaterRepository(
                 null
             }
             when (monitor.observe(status?.workStatus, status?.identify)) {
-                PourMonitor.Decision.READY_TO_CONFIRM -> return elapsed
+                PourMonitor.Decision.READY_TO_CONFIRM ->
+                    return StopObservation(elapsed, monitor.isWeakEvidence)
                 PourMonitor.Decision.CHECK_AT_DEVICE ->
                     error("长时间无法确认设备状态，请到机旁核对是否已停水")
                 PourMonitor.Decision.WAIT -> continue
@@ -315,22 +330,24 @@ class WaterRepository(
     /** 结算 + 落盘 + 结束会话 */
     private suspend fun settle(
         scope: String,
-        orderNo: String,
-        deviceKey: String,
-        deviceName: String,
-        durationSeconds: Long,
+        localId: String,
         token: String,
         autoConfirmed: Boolean,
+        deviceName: String? = null,
+        onStep: suspend (PourStep) -> Unit = {},
     ): PourResult {
-        val orderId = api.createAfterPay(orderNo = orderNo, token = token).requireData().orderId
-            ?: error("未获取到订单编号")
+        val (session, orderId) = settlementGate.bill(scope, localId) { orderNo ->
+            api.createAfterPay(orderNo = orderNo, token = token).requireData().orderId
+        }
+        val orderNo = checkNotNull(session.orderNo)
+        onStep(PourStep.LoadingDetail)
         val detail = api.orderDetail(orderId = orderId, token = token).requireData()
 
         val result = PourResult(
             orderNo = orderNo,
             orderId = orderId,
-            deviceKey = deviceKey,
-            deviceName = deviceName,
+            deviceKey = session.deviceKey,
+            deviceName = deviceName ?: session.deviceName,
             payPrice = detail.payPrice,
             originPrice = detail.tradeOrderItem.orEmpty().firstOrNull()?.originPrice ?: "-",
             ticketCost = detail.promotionList.orEmpty()
@@ -344,15 +361,15 @@ class WaterRepository(
                 }
                 .map { PromotionSummary(it.promotionType, it.discountAmount) },
             completedAt = System.currentTimeMillis(),
-            durationSeconds = durationSeconds,
+            durationSeconds = session.durationSeconds,
             autoConfirmed = autoConfirmed,
         )
 
-        val saved = orderStore.add(scope, result.toRecord())
-        // 结算已在服务端完成，会话必须结束，否则会一直锁住后续接水
-        sessionStore.resolve(scope, orderNo)
-        if (!saved) {
-            throw AppError.Business("账单已生成（订单号 $orderNo），但本地保存失败，请到统计页同步服务端记录")
+        withContext(NonCancellable + Dispatchers.IO) {
+            if (!orderStore.add(scope, result.toRecord())) {
+                throw AppError.Business("账单已生成，但本地保存失败，可重试读取账单或在统计页同步")
+            }
+            sessionStore.resolve(scope, localId)
         }
         return result
     }
@@ -370,57 +387,22 @@ class WaterRepository(
         var skipped = 0
         for (page in 1..25) {
             val raw = api.orderList(page = page, token = token).requireData()
-            val rows = parseOrderList(raw)
+            val parsed = parseOrderList(raw)
+            skipped += parsed.skippedRows
+            val rows = parsed.items
             val before = summaries.size
             for (row in rows) {
                 val number = row.orderNo
                 if (number.isNullOrBlank()) skipped++ else summaries.putIfAbsent(number, row)
             }
-            if (rows.size < 20 || summaries.size == before) break
+            if (rows.size + parsed.skippedRows < 20 || summaries.size == before) break
         }
-        var unknownTime = 0
-        val records = summaries.values.mapNotNull { summary ->
-            val orderNo = summary.orderNo?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-            val time = BillingValues.serverTime(summary.createTime)
-            if (time == null) unknownTime++
-            summary.toRecord(time)
-        }
-        return@guard SyncReport(
-            added = orderStore.merge(scope, records),
+        val records = summaries.values.map { it.toRecord() }
+        SyncReport(
+            added = disk { orderStore.merge(scope, records) },
             skipped = skipped,
-            unknownTime = unknownTime,
+            unknownTime = records.count { it.timeUnknown },
         )
-    }
-
-    /**
-     * 兼容解析订单列表。
-     *
-     * 服务端 `data` 字段结构不稳定，可能是：
-     * - 数组：[{...}, {...}]
-     * - 对象：{"items": [{...}]} 或 {"records": [...]}
-     * 这里统一提取成 List<OrderSummary>。
-     */
-    private fun parseOrderList(element: com.google.gson.JsonElement?): List<OrderSummary> {
-        if (element == null || element.isJsonNull) return emptyList()
-
-        val gson = com.google.gson.Gson()
-        val array = when {
-            element.isJsonArray -> element.asJsonArray
-            element.isJsonObject -> {
-                val obj = element.asJsonObject
-                // 尝试常见包裹字段
-                listOf("items", "records", "list", "rows", "data")
-                    .firstNotNullOfOrNull { key ->
-                        obj.get(key)?.takeIf { it.isJsonArray }?.asJsonArray
-                    }
-                    ?: error("无法识别订单列表格式")
-            }
-            else -> error("无法识别订单列表格式")
-        }
-
-        return array.map { item ->
-            gson.fromJson(item, OrderSummary::class.java) ?: error("订单记录格式异常")
-        }
     }
 
     // ---------- 会话 ----------
@@ -428,17 +410,20 @@ class WaterRepository(
     fun sessions(): List<PourSession> =
         if (isLoggedIn()) sessionStore.sessions(tokenStore.scope) else emptyList()
 
-    /** 是否仍有新鲜会话（会阻塞新的接水） */
-    fun blockingSession(): PourSession? =
-        if (isLoggedIn()) sessionStore.active(tokenStore.scope) else null
-
     /** 用户确认「我已核对」，结束会话（不结算） */
-    fun abandonSession(session: PourSession) =
-        sessionStore.resolve(tokenStore.scope, session.orderNo)
+    suspend fun abandonSession(session: PourSession) {
+        val scope = tokenStore.scope
+        disk { sessionStore.resolve(scope, session.localId) }
+    }
 
-    fun clearOrders() = orderStore.clear(tokenStore.scope)
+    suspend fun clearOrders() {
+        val scope = tokenStore.scope
+        disk { orderStore.clear(scope) }
+    }
 
     // ---------- 内部工具 ----------
+
+    private suspend fun <T> disk(block: () -> T): T = withContext(Dispatchers.IO) { block() }
 
     private fun requireToken(): String = tokenStore.readToken()
         ?: throw AppError.AuthRequired
@@ -468,6 +453,11 @@ class WaterRepository(
         throw AppError.Business(e.message ?: "操作失败")
     }
 
+    private data class StopObservation(
+        val durationSeconds: Long,
+        val weakEvidence: Boolean,
+    )
+
     companion object {
         /** 轮询间隔 */
         const val POLL_INTERVAL_MS = 1000L
@@ -477,13 +467,60 @@ class WaterRepository(
 
         /** 等待用户「已停水」确认的最长时间，超时后自动继续结算，避免流程卡死 */
         const val CONFIRM_TIMEOUT_MS = 90_000L
+
+        // 使用 Gson + LenientTypeAdapterFactory：无需 kotlin-reflect，R8 混淆后稳定，
+        // 同时容忍服务端返回数字/布尔/空对象等不一致字段。
+        internal val lenientGson: Gson by lazy {
+            GsonBuilder()
+                .setLenient()
+                .registerTypeAdapterFactory(LenientTypeAdapterFactory())
+                .create()
+        }
+
+        /**
+         * 兼容解析订单列表（逐行容错，单行脏数据不打断整次同步）。
+         *
+         * 服务端 `data` 字段结构不稳定，可能是数组或包着 items/records/list/rows/data 的对象。
+         */
+        internal fun parseOrderList(element: JsonElement?): ParsedOrderList {
+            if (element == null || element.isJsonNull) return ParsedOrderList(emptyList(), 0)
+            val array = when {
+                element.isJsonArray -> element.asJsonArray
+                element.isJsonObject -> {
+                    val obj = element.asJsonObject
+                    listOf("items", "records", "list", "rows", "data")
+                        .firstNotNullOfOrNull { key ->
+                            obj.get(key)?.takeIf { it.isJsonArray }?.asJsonArray
+                        }
+                        ?: error("无法识别订单列表格式")
+                }
+                else -> error("无法识别订单列表格式")
+            }
+
+            val items = mutableListOf<OrderSummary>()
+            var skippedRows = 0
+            for (item in array) {
+                val parsed = if (item != null && item.isJsonObject) {
+                    runCatching { lenientGson.fromJson(item, OrderSummary::class.java) }.getOrNull()
+                } else {
+                    null
+                }
+                if (parsed != null) items += parsed else skippedRows++
+            }
+            return ParsedOrderList(items, skippedRows)
+        }
     }
 }
 
+internal data class ParsedOrderList(
+    val items: List<OrderSummary>,
+    val skippedRows: Int,
+)
+
 /** 服务端订单摘要 → 本地记录 */
-private fun OrderSummary.toRecord(completedAt: Long? = null): OrderRecord {
+private fun OrderSummary.toRecord(): OrderRecord {
     val number = orderNo.orEmpty()
-    val time = completedAt ?: BillingValues.serverTime(createTime)
+    val time = BillingValues.serverTime(createTime)
     return OrderRecord(
         orderNo = number,
         orderId = id?.takeIf { it.isNotBlank() } ?: number,

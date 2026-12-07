@@ -98,19 +98,54 @@ object Stats {
         )
     }
 
-    /** 按设备聚合，找出最常用的设备 */
-    fun byDevice(records: List<OrderRecord>): List<DeviceStat> =
-        records.groupBy { it.deviceKey.ifBlank { it.goodsName } }
+    /**
+     * 按设备聚合，找出最常用的设备。
+     *
+     * 服务端同步记录只有 `machineName`（无 `goodsId`），本地结算记录有 `goodsId`。
+     * 当已知设备列表或本地记录中某个设备名唯一对应一台设备时，将两者归一并优先展示别名。
+     */
+    fun byDevice(
+        records: List<OrderRecord>,
+        devices: List<DeviceItem> = emptyList(),
+    ): List<DeviceStat> {
+        val deviceByKey = devices.filter { it.key.isNotBlank() }.associateBy { it.key }
+        val keyByDeviceName = devices
+            .filter { !it.goodsName.isNullOrBlank() && it.key.isNotBlank() }
+            .groupBy { it.goodsName!! }
+            .mapNotNull { (name, list) ->
+                val keys = list.map { it.key }.distinct()
+                if (keys.size == 1) name to keys.single() else null
+            }
+            .toMap()
+        val inferredKeyByName = records
+            .filter { it.deviceKey.isNotBlank() && it.deviceKey != it.goodsName && it.goodsName.isNotBlank() }
+            .groupBy { it.goodsName }
+            .mapNotNull { (name, list) ->
+                val keys = list.map { it.deviceKey }.distinct()
+                if (keys.size == 1) name to keys.single() else null
+            }
+            .toMap()
+
+        fun canonicalKey(record: OrderRecord): String {
+            if (record.deviceKey.isNotBlank() && record.deviceKey in deviceByKey) return record.deviceKey
+            if (record.deviceKey.isNotBlank() && record.deviceKey != record.goodsName) return record.deviceKey
+            return keyByDeviceName[record.goodsName]
+                ?: inferredKeyByName[record.goodsName]
+                ?: record.deviceKey.ifBlank { record.goodsName }
+        }
+
+        return records.groupBy(::canonicalKey)
             .map { (key, list) ->
                 DeviceStat(
                     deviceKey = key,
-                    deviceName = list.first().goodsName,
+                    deviceName = deviceByKey[key]?.displayName ?: list.first().goodsName,
                     count = list.size,
                     totalYuan = list.mapNotNull { it.paidYuan }.sum(),
                     totalSeconds = list.sumOf { it.durationSeconds },
                 )
             }
             .sortedByDescending { it.count }
+    }
 
     /** 最近 7 天每日消费，用于趋势图 */
     fun last7Days(records: List<OrderRecord>, now: Long = System.currentTimeMillis()): List<DayStat> {

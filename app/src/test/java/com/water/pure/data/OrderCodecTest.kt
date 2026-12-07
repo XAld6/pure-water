@@ -111,6 +111,17 @@ class OrderCodecTest {
         assertEquals("0.25", a.payPrice)
     }
 
+    @Test fun mergeFillsUnknownTimeAndInvalidPriceWithoutDroppingDetails() {
+        val local = record("A", payPrice = "-", timeUnknown = true)
+        val remote = record("A", at = 7_000L, payPrice = "0.42", goods = "服务端名字")
+        val merged = OrderCodec.merge(listOf(local), listOf(remote)).single()
+        assertFalse(merged.timeUnknown)
+        assertEquals(7_000L, merged.completedAt)
+        assertEquals("0.42", merged.payPrice)
+        assertEquals(local.goodsName, merged.goodsName)
+        assertEquals(local.durationSeconds, merged.durationSeconds)
+    }
+
     @Test fun mergeDoesNotOverwriteKnownLocalPayPrice() {
         val merged = OrderCodec.merge(listOf(record("A", payPrice = "0.11")), listOf(record("A", payPrice = "0.99")))
         assertEquals("0.11", merged.first { it.orderNo == "A" }.payPrice)

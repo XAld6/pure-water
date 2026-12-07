@@ -94,6 +94,25 @@ class StatsTest {
         assertEquals(2, stats.first().count)
     }
 
+    @Test fun byDeviceMergesSyncedSummaryWithLocalDeviceIdAndUsesAlias() {
+        val stats = Stats.byDevice(
+            records = listOf(
+                record("A", goods = "一楼直饮水", deviceKey = "goods-101", pay = "0.20", seconds = 30L),
+                // 服务端同步回来的记录只有 machineName，没有 goodsId
+                record("B", goods = "一楼直饮水", deviceKey = "一楼直饮水", pay = "0.30", seconds = 0L),
+            ),
+            devices = listOf(
+                DeviceItem(goodsId = "goods-101", goodsName = "一楼直饮水", alias = "宿舍楼下"),
+            ),
+        )
+        assertEquals(1, stats.size)
+        assertEquals("goods-101", stats.single().deviceKey)
+        assertEquals("宿舍楼下", stats.single().deviceName)
+        assertEquals(2, stats.single().count)
+        assertEquals(0.50, stats.single().totalYuan, 1e-9)
+        assertEquals(30L, stats.single().totalSeconds)
+    }
+
     @Test fun billingValuesRejectGarbage() {
         assertNull(BillingValues.amount(null))
         assertNull(BillingValues.amount(""))

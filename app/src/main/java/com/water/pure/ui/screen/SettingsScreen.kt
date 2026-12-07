@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.text.KeyboardOptions
 import com.water.pure.ui.UiState
 import com.water.pure.ui.component.LiquidGlass
+import java.math.BigDecimal
 
 /**
  * 设置页：登录、显示与隐私。
@@ -81,8 +82,8 @@ fun SettingsScreen(
 ) {
     var confirmLogout by remember { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
-    var normalText by remember { mutableStateOf(state.normalPrice.toFloat().toString()) }
-    var hotText by remember { mutableStateOf(state.hotPrice.toFloat().toString()) }
+    var normalText by remember { mutableStateOf(formatPriceText(state.normalPrice)) }
+    var hotText by remember { mutableStateOf(formatPriceText(state.hotPrice)) }
 
     Scaffold(
         modifier = modifier,
@@ -95,6 +96,10 @@ fun SettingsScreen(
             )
         },
     ) { padding ->
+        if (state.authChecking) {
+            Box(modifier = Modifier.fillMaxSize().padding(padding))
+            return@Scaffold
+        }
         // 未登录：整页显示带吉祥物的登录视图
         if (!state.loggedIn) {
             Box(modifier = Modifier.fillMaxSize().padding(padding)) {
@@ -155,8 +160,8 @@ fun SettingsScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text("允许先享后付（小额免密）", style = MaterialTheme.typography.bodyLarge)
                             Text(
-                                text = "关闭后，接水不会向平台申请免密支付；" +
-                                    "结算时按普通流程支付。默认关闭。",
+                                text = "仅对当前账号生效，默认关闭。关闭后不再申请免密支付，" +
+                                    "但不会解除已在平台开通的协议。",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -165,6 +170,7 @@ fun SettingsScreen(
                         Switch(
                             checked = state.afterPayConsented,
                             onCheckedChange = onAfterPayConsentChange,
+                            enabled = state.loggedIn,
                         )
                     }
 
@@ -192,7 +198,7 @@ fun SettingsScreen(
 
                     Spacer(Modifier.height(12.dp))
                     Text(
-                        text = "这两项都只影响「下一次接水」。接水确认面板里也可以临时修改。",
+                        text = "这两项都只影响下一次接水，可在接水确认面板里调整。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -297,7 +303,7 @@ fun SettingsScreen(
                         }
                         OutlinedButton(
                             onClick = { confirmClear = true },
-                            enabled = state.orders.isNotEmpty(),
+                            enabled = state.orders.isNotEmpty() && !state.syncingOrders && !state.sessionBusy,
                             shape = RoundedCornerShape(12.dp),
                         ) {
                             Icon(Icons.Outlined.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -464,26 +470,43 @@ private fun PriceField(
     onValidValue: (Double) -> Unit,
     hint: String,
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyLarge,
-            modifier = Modifier.weight(1f),
-        )
-        OutlinedTextField(
-            value = text,
-            onValueChange = { newText ->
-                onTextChange(newText)
-                newText.toDoubleOrNull()?.takeIf { it.toFloat().isFinite() && it.toFloat() > 0 }?.let(onValidValue)
-            },
-            modifier = Modifier.width(110.dp),
-            singleLine = true,
-            suffix = { Text(hint, style = MaterialTheme.typography.bodySmall) },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-            shape = RoundedCornerShape(12.dp),
-        )
+    val parsed = text.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 }
+    val isError = parsed == null
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyLarge,
+                modifier = Modifier.weight(1f),
+            )
+            OutlinedTextField(
+                value = text,
+                onValueChange = { newText ->
+                    onTextChange(newText)
+                    newText.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 }?.let(onValidValue)
+                },
+                modifier = Modifier.width(120.dp),
+                singleLine = true,
+                isError = isError,
+                suffix = { Text(hint, style = MaterialTheme.typography.bodySmall) },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                shape = RoundedCornerShape(12.dp),
+            )
+        }
+        if (isError) {
+            Text(
+                text = "请输入大于 0 的数字，当前仍沿用上次有效单价",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
     }
 }
+
+private fun formatPriceText(value: Double): String =
+    BigDecimal.valueOf(value).stripTrailingZeros().toPlainString()

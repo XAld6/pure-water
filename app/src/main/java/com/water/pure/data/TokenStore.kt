@@ -3,8 +3,10 @@ package com.water.pure.data
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import java.security.GeneralSecurityException
 import java.security.KeyStore
 import java.security.MessageDigest
+import java.util.Locale
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -26,25 +28,41 @@ import javax.crypto.spec.GCMParameterSpec
 class TokenStore(context: Context) {
     private val prefs = context.getSharedPreferences(FILE_NAME, Context.MODE_PRIVATE)
 
-    @Synchronized
-    fun readToken(): String? = try {
-        val encrypted = prefs.getString(KEY_TOKEN, null)
-        val iv = prefs.getString(KEY_IV, null)
-        if (encrypted != null && iv != null) {
-            decrypt(android.util.Base64.decode(encrypted, 0), android.util.Base64.decode(iv, 0))
-                .takeIf { it.isNotBlank() }
-        } else {
-            prefs.getString(KEY_TOKEN_PLAIN, null)?.takeIf { it.isNotBlank() }?.also {
-                try {
-                    saveToken(it, scope)
-                } catch (e: Exception) {
-                    prefs.edit().remove(KEY_TOKEN_PLAIN).commit()
-                    throw e
+    @Volatile
+    private var cachedToken: String? = null
+
+    @Volatile
+    private var tokenLoaded: Boolean = false
+
+    fun readToken(): String? {
+        if (tokenLoaded) return cachedToken
+        return synchronized(this) {
+            if (tokenLoaded) return cachedToken
+            val resolved = try {
+                val encrypted = prefs.getString(KEY_TOKEN, null)
+                val iv = prefs.getString(KEY_IV, null)
+                if (encrypted != null && iv != null) {
+                    decrypt(
+                        android.util.Base64.decode(encrypted, android.util.Base64.DEFAULT),
+                        android.util.Base64.decode(iv, android.util.Base64.DEFAULT),
+                    ).takeIf { it.isNotBlank() }
+                } else {
+                    prefs.getString(KEY_TOKEN_PLAIN, null)?.takeIf { it.isNotBlank() }?.also {
+                        try {
+                            saveToken(it, scope)
+                        } catch (e: Exception) {
+                            prefs.edit().remove(KEY_TOKEN_PLAIN).commit()
+                            throw e
+                        }
+                    }
                 }
+            } catch (e: Exception) {
+                null
             }
+            cachedToken = resolved
+            tokenLoaded = true
+            resolved
         }
-    } catch (e: Exception) {
-        null
     }
 
     /** 当前账号命名空间；未登录时为 "legacy" */
@@ -65,15 +83,16 @@ class TokenStore(context: Context) {
     fun saveToken(token: String, scope: String) {
         require(token.isNotBlank()) { "服务未返回有效凭证" }
         try {
-            val cipher = createCipher(Cipher.ENCRYPT_MODE)
-            val encrypted = cipher.doFinal(token.toByteArray(Charsets.UTF_8))
+            val (encrypted, iv) = encryptWithRecovery(token.toByteArray(Charsets.UTF_8))
             check(
                 prefs.edit()
-                    .putString(KEY_TOKEN, android.util.Base64.encodeToString(encrypted, 2))
-                    .putString(KEY_IV, android.util.Base64.encodeToString(cipher.iv, 2))
+                    .putString(KEY_TOKEN, android.util.Base64.encodeToString(encrypted, android.util.Base64.NO_WRAP))
+                    .putString(KEY_IV, android.util.Base64.encodeToString(iv, android.util.Base64.NO_WRAP))
                     .putString(KEY_SCOPE, scope)
                     .remove(KEY_TOKEN_PLAIN).commit(),
             )
+            cachedToken = token
+            tokenLoaded = true
         } catch (e: Exception) {
             throw AppError.Business("系统未能安全保存凭证，请解锁手机后重新登录")
         }
@@ -89,6 +108,8 @@ class TokenStore(context: Context) {
     fun clear() {
         val editor = prefs.edit().remove(KEY_TOKEN).remove(KEY_IV).remove(KEY_TOKEN_PLAIN)
         check(editor.commit()) { "清除凭证失败，请重试" }
+        cachedToken = null
+        tokenLoaded = true
     }
 
     fun hasToken(): Boolean = readToken() != null
@@ -97,14 +118,34 @@ class TokenStore(context: Context) {
     private fun salt(): String {
         prefs.getString(KEY_SALT, null)?.let { return it }
         val generated = java.util.UUID.randomUUID().toString()
-        prefs.edit().putString(KEY_SALT, generated).commit()
+        check(prefs.edit().putString(KEY_SALT, generated).commit()) { "保存设备隔离标识失败，请重试" }
         return generated
     }
 
     private fun sha256(text: String): String =
         MessageDigest.getInstance("SHA-256")
             .digest(text.toByteArray(Charsets.UTF_8))
-            .joinToString("") { "%02x".format(it) }
+            .joinToString("") { "%02x".format(Locale.ROOT, it) }
+
+    /** Keystore 密钥损坏或永久失效时删旧重建一次，避免用户永久无法重新登录 */
+    private fun encryptWithRecovery(plain: ByteArray): Pair<ByteArray, ByteArray> = try {
+        encryptOnce(plain)
+    } catch (e: GeneralSecurityException) {
+        deleteKeyEntry()
+        encryptOnce(plain)
+    }
+
+    private fun encryptOnce(plain: ByteArray): Pair<ByteArray, ByteArray> {
+        val cipher = createCipher(Cipher.ENCRYPT_MODE)
+        return cipher.doFinal(plain) to cipher.iv
+    }
+
+    private fun deleteKeyEntry() {
+        runCatching {
+            val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+            if (keyStore.containsAlias(KEY_ALIAS)) keyStore.deleteEntry(KEY_ALIAS)
+        }
+    }
 
     private fun getOrCreateKey(): SecretKey {
         val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }

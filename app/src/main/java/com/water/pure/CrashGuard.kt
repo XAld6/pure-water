@@ -24,19 +24,12 @@ object CrashGuard {
     fun install(app: android.app.Application) {
         if (installed) return
         installed = true
-        File(app.filesDir, "last_crash.txt").delete()
+        runCatching { File(app.filesDir, "last_crash.txt").delete() }
 
         val default = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
             try {
-                val stack = buildString {
-                    appendLine(throwable.javaClass.name)
-                    throwable.stackTrace.take(12).forEach { frame ->
-                        appendLine("${frame.className}.${frame.methodName}:${frame.lineNumber}")
-                    }
-                }
-                persist(app, stack)
-
+                persist(app, formatStack(throwable))
             } catch (e: Throwable) {
                 // 兜底逻辑本身失败，交回系统默认处理
             } finally {
@@ -45,12 +38,31 @@ object CrashGuard {
         }
     }
 
+    /** 只记录异常类名与堆栈位置，不落盘原始 message，避免泄露敏感字段 */
+    internal fun formatStack(throwable: Throwable): String = buildString {
+        val seen = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Throwable, Boolean>())
+        var current: Throwable? = throwable
+        var depth = 0
+        while (current != null && depth < 5 && seen.add(current)) {
+            if (depth > 0) appendLine("Caused by:")
+            appendLine(current.javaClass.name)
+            val limit = if (depth == 0) 12 else 6
+            current.stackTrace.take(limit).forEach { frame ->
+                appendLine("  ${frame.className}.${frame.methodName}:${frame.lineNumber}")
+            }
+            current = current.cause
+            depth++
+        }
+    }
+
     /** 同步写入：必须用 commit / 直接文件写，不能异步 */
     private fun persist(context: Context, stack: String) {
         try {
+            val timestamp = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.ROOT)
+                .format(java.util.Date())
             File(context.filesDir, FILE_NAME).writeText(
                 buildString {
-                    append("时间: ").append(java.util.Date()).append("\n")
+                    append("时间: ").append(timestamp).append("\n")
                     append("设备: ").append(android.os.Build.MANUFACTURER).append(" ")
                         .append(android.os.Build.MODEL).append("\n")
                     append("系统: Android ").append(android.os.Build.VERSION.RELEASE)

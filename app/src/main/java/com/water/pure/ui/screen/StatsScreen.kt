@@ -45,7 +45,9 @@ import com.water.pure.ui.UiState
 import com.water.pure.ui.component.EmptyState
 import com.water.pure.ui.component.StatCard
 import com.water.pure.ui.theme.LocalGlassColors
+import com.water.pure.util.DateFormats
 import com.water.pure.util.DurationFormat
+import java.util.Locale
 
 /**
  * 统计页：回答用户真正关心的问题——「我花了多少钱」。
@@ -61,6 +63,7 @@ fun StatsScreen(
     onRangeChange: (Stats.Range) -> Unit,
     onSync: () -> Unit,
     onOpenOrder: (OrderRecord) -> Unit,
+    onGoLogin: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val glass = LocalGlassColors.current
@@ -82,12 +85,18 @@ fun StatsScreen(
             )
         },
     ) { padding ->
+        if (state.authChecking) {
+            Box(modifier = Modifier.fillMaxSize().padding(padding))
+            return@Scaffold
+        }
         if (!state.loggedIn) {
             Box(modifier = Modifier.fillMaxSize().padding(padding)) {
                 EmptyState(
                     title = "登录后查看统计",
                     description = "所有记录只保存在你的手机本地，不会上传到任何服务器。",
                     icon = Icons.Outlined.BarChart,
+                    actionLabel = "去登录",
+                    onAction = onGoLogin,
                 )
             }
             return@Scaffold
@@ -144,7 +153,7 @@ fun StatsScreen(
                             Spacer(Modifier.size(4.dp))
                             Text(
                                 text = if (summary != null && summary.count > 0 && summary.knownPrices == 0) "待确认"
-                                    else "%.2f".format(summary?.totalYuan ?: 0.0),
+                                    else "%.2f".format(Locale.ROOT, summary?.totalYuan ?: 0.0),
                                 style = MaterialTheme.typography.displaySmall,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
                                 fontWeight = FontWeight.Bold,
@@ -152,7 +161,8 @@ fun StatsScreen(
                         }
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            text = if ((summary?.knownPrices ?: 0) > 0) "有金额订单均值 ¥%.2f".format(summary?.avgYuan) else "暂无可计算的实付金额",
+                            text = if ((summary?.knownPrices ?: 0) > 0) "有金额订单均值 ¥%.2f".format(Locale.ROOT, summary?.avgYuan ?: 0.0)
+                                else "暂无可计算的实付金额",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
                         )
@@ -178,14 +188,14 @@ fun StatsScreen(
                             } else {
                                 "估算总水量"
                             },
-                            value = "%.1f".format(summary.totalLiters),
+                            value = "%.1f".format(Locale.ROOT, summary.totalLiters),
                             unit = "升",
                             modifier = Modifier.weight(1f),
                         )
                     } else {
                         StatCard(
                             label = "单次最高",
-                            value = if ((summary?.knownPrices ?: 0) > 0) "¥%.2f".format(summary?.maxYuan) else "—",
+                            value = if ((summary?.knownPrices ?: 0) > 0) "¥%.2f".format(Locale.ROOT, summary?.maxYuan ?: 0.0) else "—",
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -250,7 +260,7 @@ fun StatsScreen(
                                 )
                             }
                             Text(
-                                text = "¥%.2f".format(stat.totalYuan),
+                                text = "¥%.2f".format(Locale.ROOT, stat.totalYuan),
                                 style = MaterialTheme.typography.titleMedium,
                                 color = glass.money,
                             )
@@ -308,7 +318,7 @@ private fun TrendCard(days: List<Stats.DayStat>) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(96.dp),
+                    .height(116.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.Bottom,
             ) {
@@ -316,14 +326,24 @@ private fun TrendCard(days: List<Stats.DayStat>) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier.weight(1f).clearAndSetSemantics {
-                            contentDescription = "${day.label}，${day.count} 次，已知实付 %.2f 元".format(day.totalYuan)
+                            contentDescription = "${day.label}，${day.count} 次，已知实付 %.2f 元".format(Locale.ROOT, day.totalYuan)
                         },
                     ) {
-                        val fraction = (day.totalYuan / maxYuan).toFloat().coerceIn(0.04f, 1f)
+                        if (day.count > 0) {
+                            Text(
+                                text = if (day.totalYuan > 0) "%.2f".format(Locale.ROOT, day.totalYuan)
+                                else "${day.count}次",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                            Spacer(Modifier.height(4.dp))
+                        }
+                        val fraction = (day.totalYuan / maxYuan).toFloat().coerceIn(0.06f, 1f)
                         Box(
                             modifier = Modifier
                                 .width(20.dp)
-                                .height((96 * fraction * 0.7).dp)
+                                .height((68 * fraction).dp)
                                 .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp))
                                 .background(
                                     if (day.count > 0) MaterialTheme.colorScheme.primary
@@ -377,7 +397,7 @@ private fun OrderRow(order: OrderRecord, onClick: () -> Unit) {
                         if (order.durationSeconds > 0) "时间未知 · ${DurationFormat.formatDuration(order.durationSeconds)}"
                         else "时间未知"
                     } else {
-                        formatTime(order.completedAt) +
+                        DateFormats.formatMonthDayTime(order.completedAt) +
                             if (order.durationSeconds > 0) " · ${DurationFormat.formatDuration(order.durationSeconds)}" else ""
                     },
                     style = MaterialTheme.typography.bodySmall,
@@ -385,13 +405,10 @@ private fun OrderRow(order: OrderRecord, onClick: () -> Unit) {
                 )
             }
             Text(
-                text = order.paidYuan?.let { "¥%.2f".format(it) } ?: "-",
+                text = order.paidYuan?.let { "¥%.2f".format(Locale.ROOT, it) } ?: "-",
                 style = MaterialTheme.typography.titleMedium,
                 color = glass.money,
             )
         }
     }
 }
-
-private fun formatTime(millis: Long): String =
-    java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.CHINA).format(java.util.Date(millis))
