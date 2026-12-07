@@ -27,9 +27,9 @@ android {
         minSdk = 24
         // 适配 Android 16：targetSdk 36 避免旧行为兼容模式导致的启动崩溃
         targetSdk = 36
-        // 2.0.0：Android-only 重构版（会话恢复、显式支付授权、订单容错）
-        versionCode = 10
-        versionName = "2.0.0"
+        // 2.1.0：结算幂等恢复、账号级免密隔离、Keystore 自愈、体验与混淆加固
+        versionCode = 11
+        versionName = "2.1.0"
     }
 
     signingConfigs {

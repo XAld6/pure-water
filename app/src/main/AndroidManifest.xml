@@ -39,8 +39,7 @@
             android:name=".ui.screen.PortraitCaptureActivity"
             android:screenOrientation="portrait"
             android:exported="false"
-            android:theme="@android:style/Theme.Black.NoTitleBar"
-            tools:replace="android:screenOrientation,android:theme" />
+            android:theme="@android:style/Theme.Black.NoTitleBar" />
 
 
     </application>

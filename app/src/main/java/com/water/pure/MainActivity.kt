@@ -1,9 +1,12 @@
 package com.water.pure
 
+import android.graphics.Color as AndroidColor
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -33,6 +36,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -95,13 +99,30 @@ class MainActivity : ComponentActivity() {
                 )
                 val state by vm.state.collectAsStateWithLifecycle()
 
-                PureWaterTheme(
-                    themeMode = when (state.themeMode) {
-                        1 -> ThemeMode.LIGHT
-                        2 -> ThemeMode.DARK
-                        else -> ThemeMode.SYSTEM
-                    },
-                ) {
+                val themeMode = when (state.themeMode) {
+                    1 -> ThemeMode.LIGHT
+                    2 -> ThemeMode.DARK
+                    else -> ThemeMode.SYSTEM
+                }
+                val systemDark = isSystemInDarkTheme()
+                val darkTheme = when (themeMode) {
+                    ThemeMode.SYSTEM -> systemDark
+                    ThemeMode.LIGHT -> false
+                    ThemeMode.DARK -> true
+                }
+                DisposableEffect(darkTheme) {
+                    runCatching {
+                        val barStyle = if (darkTheme) {
+                            SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                        } else {
+                            SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                        }
+                        enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)
+                    }
+                    onDispose {}
+                }
+
+                PureWaterTheme(themeMode = themeMode) {
                     MainApp(vm = vm)
                 }
             }

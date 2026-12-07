@@ -3,6 +3,7 @@ package com.water.pure.data
 import com.google.gson.Gson
 import com.google.gson.GsonBuilder
 import com.google.gson.JsonElement
+import com.google.gson.Strictness
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -308,10 +309,6 @@ class WaterRepository(
             val elapsed = baseSeconds + (android.os.SystemClock.elapsedRealtime() - startedAt) / 1000L
             onTick(elapsed)
 
-            if (elapsed > MAX_POUR_SECONDS) {
-                error("接水已超过 ${MAX_POUR_SECONDS / 60} 分钟，已停止等待。请到设备旁确认出水状态")
-            }
-
             val status = try {
                 api.sync(skuId = skuId, token = token).requireData()
             } catch (e: IOException) {
@@ -322,7 +319,13 @@ class WaterRepository(
                     return StopObservation(elapsed, monitor.isWeakEvidence)
                 PourMonitor.Decision.CHECK_AT_DEVICE ->
                     error("长时间无法确认设备状态，请到机旁核对是否已停水")
-                PourMonitor.Decision.WAIT -> continue
+                PourMonitor.Decision.WAIT -> {
+                    // 仅当设备仍未观测到停水时触发 10 分钟超时；若已进入停水计数（例如第 11–14 分钟重开恢复），
+                    // 允许完成最后 2–3 次确认，避免把已停水会话误卡在 RUNNING。
+                    if (shouldTimeoutWait(elapsed, monitor.stoppedStreak())) {
+                        error("接水已超过 ${MAX_POUR_SECONDS / 60} 分钟，已停止等待。请到设备旁确认出水状态")
+                    }
+                }
             }
         }
     }
@@ -472,10 +475,13 @@ class WaterRepository(
         // 同时容忍服务端返回数字/布尔/空对象等不一致字段。
         internal val lenientGson: Gson by lazy {
             GsonBuilder()
-                .setLenient()
+                .setStrictness(Strictness.LENIENT)
                 .registerTypeAdapterFactory(LenientTypeAdapterFactory())
                 .create()
         }
+
+        internal fun shouldTimeoutWait(elapsedSeconds: Long, stoppedStreak: Int): Boolean =
+            elapsedSeconds > MAX_POUR_SECONDS && stoppedStreak == 0
 
         /**
          * 兼容解析订单列表（逐行容错，单行脏数据不打断整次同步）。
@@ -554,7 +560,7 @@ data class SyncReport(val added: Int, val skipped: Int, val unknownTime: Int = 0
     fun message(): String {
         val result = if (added == 0) "订单已核对，没有新增记录" else "已新增 $added 条记录"
         val notes = buildList {
-            if (skipped > 0) add("$skipped 条缺少订单号")
+            if (skipped > 0) add("$skipped 条异常或缺少订单号")
             if (unknownTime > 0) add("$unknownTime 条时间未知（已保留）")
         }
         return if (notes.isEmpty()) result else "$result，${notes.joinToString("，")}"

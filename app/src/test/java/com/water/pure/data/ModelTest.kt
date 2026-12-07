@@ -25,4 +25,17 @@ class ModelTest {
         assertEquals("楼下", device.displayName)
         assertEquals("开水机", device.copy(alias = null).displayName)
     }
+
+    @Test fun resumeTimeoutStillAllowsObservingStoppedDevice() {
+        assertFalse(WaterRepository.shouldTimeoutWait(WaterRepository.MAX_POUR_SECONDS, stoppedStreak = 0))
+        assertTrue(WaterRepository.shouldTimeoutWait(WaterRepository.MAX_POUR_SECONDS + 1, stoppedStreak = 0))
+        assertFalse(WaterRepository.shouldTimeoutWait(WaterRepository.MAX_POUR_SECONDS + 120, stoppedStreak = 1))
+    }
+
+    @Test fun syncReportMessageReflectsSkippedAndUnknownTime() {
+        val msg = SyncReport(added = 2, skipped = 1, unknownTime = 3).message()
+        assertTrue(msg.contains("已新增 2 条记录"))
+        assertTrue(msg.contains("1 条异常或缺少订单号"))
+        assertTrue(msg.contains("3 条时间未知"))
+    }
 }
