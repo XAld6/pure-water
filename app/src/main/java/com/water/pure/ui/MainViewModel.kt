@@ -13,6 +13,9 @@ import com.water.pure.data.PourStep
 import com.water.pure.data.SettingsStore
 import com.water.pure.data.Stats
 import com.water.pure.data.WaterRepository
+import com.water.pure.domain.HydrationInsights
+import com.water.pure.domain.OrderExport
+import com.water.pure.domain.OrderFilter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -75,24 +78,33 @@ data class UiState(
     val balanceUpdatedAt: Long? = null,
     val orders: List<OrderRecord> = emptyList(),
     val rangeOrders: List<OrderRecord> = emptyList(),
+    val filteredRangeOrders: List<OrderRecord> = emptyList(),
+    val orderSearchQuery: String = "",
+    val selectedDeviceFilterKey: String? = null,
     val pouring: PouringState? = null,
     /** 未结算的接水会话（可能仍在出水，也可能中断待补结算） */
     val sessions: List<PourSession> = emptyList(),
     val settlingSessionId: String? = null,
     val checkingSession: Boolean = false,
     val confirmDevice: DeviceItem? = null,
+    val manageDeviceTarget: DeviceItem? = null,
     val lastResult: PourResult? = null,
     val statsRange: Stats.Range = Stats.Range.MONTH,
     val statsSummary: Stats.Summary? = null,
     val deviceStats: List<Stats.DeviceStat> = emptyList(),
     val weekTrend: List<Stats.DayStat> = emptyList(),
+    val todayHydration: HydrationInsights.TodayHydration? = null,
+    val balanceForecast: HydrationInsights.BalanceForecast? = null,
+    val deviceUsage: Map<String, HydrationInsights.DeviceUsage> = emptyMap(),
+    val habitSummary: HydrationInsights.HabitSummary? = null,
     val normalPrice: Double = 0.2,
     val hotPrice: Double = 0.3,
     val showWaterEstimate: Boolean = true,
+    val dailyGoalMl: Int = SettingsStore.DEFAULT_DAILY_GOAL_ML,
+    val lowBalanceThresholdYuan: Double = SettingsStore.DEFAULT_LOW_BALANCE_THRESHOLD,
     val themeMode: Int = 0,
     val afterPayConsented: Boolean = false,
     val usePoints: Boolean = true,
-    val aliasTarget: DeviceItem? = null,
 ) {
     val sessionBusy: Boolean get() = pouring != null || settlingSessionId != null || checkingSession
 }
@@ -102,13 +114,14 @@ class MainViewModel(
     private val settings: SettingsStore,
 ) : ViewModel() {
 
-    // 凭证解密在 IO 线程进行（避免主线程 Keystore IPC），期间用 authChecking 防止闪一下登录页。
     private val _state = MutableStateFlow(
         UiState(
             authChecking = true,
             normalPrice = settings.normalPricePerLiter,
             hotPrice = settings.hotPricePerLiter,
             showWaterEstimate = settings.showWaterEstimate,
+            dailyGoalMl = settings.dailyGoalMl,
+            lowBalanceThresholdYuan = settings.lowBalanceThresholdYuan,
             themeMode = settings.themeMode,
             usePoints = settings.usePoints,
         ),
@@ -150,7 +163,7 @@ class MainViewModel(
 
     fun selectTab(tab: Tab) {
         _state.update { it.copy(tab = tab) }
-        if (tab == Tab.Stats) recomputeStats()
+        if (tab == Tab.Stats) recomputeAnalytics()
     }
 
     // ---------- 登录 ----------
@@ -198,6 +211,7 @@ class MainViewModel(
             smsCountdownJob = null
             _state.update {
                 it.copy(
+                    tab = Tab.Home,
                     loggedIn = true,
                     code = "",
                     phone = "",
@@ -246,6 +260,8 @@ class MainViewModel(
                 normalPrice = it.normalPrice,
                 hotPrice = it.hotPrice,
                 showWaterEstimate = it.showWaterEstimate,
+                dailyGoalMl = it.dailyGoalMl,
+                lowBalanceThresholdYuan = it.lowBalanceThresholdYuan,
                 themeMode = it.themeMode,
                 usePoints = it.usePoints,
             )
@@ -267,7 +283,7 @@ class MainViewModel(
             recentDevices = repo.devices()
             val devices = io { repo.decorate(recentDevices) }
             _state.update { it.copy(devices = devices, loadingDevices = false, devicesError = null) }
-            if (state.value.orders.isNotEmpty()) recomputeStats()
+            recomputeAnalytics()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -288,6 +304,7 @@ class MainViewModel(
                     balanceUpdatedAt = System.currentTimeMillis(),
                 )
             }
+            recomputeBalanceForecast()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -303,7 +320,7 @@ class MainViewModel(
             val report = repo.syncOrders()
             val orders = io { repo.localOrders() }
             _state.update { it.copy(orders = orders, syncingOrders = false) }
-            recomputeStats()
+            recomputeAnalytics()
             emit(UiEvent.Message(report.message()))
         } catch (e: CancellationException) {
             throw e
@@ -315,7 +332,6 @@ class MainViewModel(
 
     // ---------- 接水 ----------
 
-    /** 用户点了「开始接水」：先检查未结束会话，再弹出确认面板（余额与积分可在面板内查看调整） */
     fun requestPour(device: DeviceItem) {
         if (!canUseSessionActions()) return
         val blocking = state.value.sessions.firstOrNull { it.mayStillBeRunning() }
@@ -328,7 +344,6 @@ class MainViewModel(
 
     fun cancelConfirm() = _state.update { it.copy(confirmDevice = null) }
 
-    /** 用户在确认面板点了「开始接水」 */
     fun confirmPour(allowAfterPay: Boolean, usePoints: Boolean) {
         if (!canUseSessionActions()) return
         val device = state.value.confirmDevice ?: return
@@ -473,7 +488,6 @@ class MainViewModel(
         }
     }
 
-    /** 用户主动补结算，或读取已生成的账单。 */
     fun settleSession(session: PourSession) = launch {
         if (!canUseSessionActions() || !session.canContinueSettlement) return@launch
         _state.update { it.copy(settlingSessionId = session.localId) }
@@ -492,7 +506,6 @@ class MainViewModel(
         }
     }
 
-    /** 只读核对最近的服务端订单。 */
     fun checkSession(session: PourSession) = launch {
         if (!canUseSessionActions() || !session.settleable || session.mayStillBeRunning()) return@launch
         _state.update { it.copy(checkingSession = true) }
@@ -514,7 +527,6 @@ class MainViewModel(
         }
     }
 
-    /** 用户确认「我已在机旁核对」，仅结束本地提示，不结算 */
     fun abandonSession(session: PourSession) = launch {
         if (!canUseSessionActions()) return@launch
         _state.update { it.copy(checkingSession = true) }
@@ -535,34 +547,48 @@ class MainViewModel(
 
     // ---------- 设备管理 ----------
 
-    fun openAliasDialog(device: DeviceItem) = _state.update { it.copy(aliasTarget = device) }
+    fun openDeviceSheet(device: DeviceItem) = _state.update { it.copy(manageDeviceTarget = device) }
 
-    fun closeAliasDialog() = _state.update { it.copy(aliasTarget = null) }
+    fun closeDeviceSheet() = _state.update { it.copy(manageDeviceTarget = null) }
 
     fun saveAlias(device: DeviceItem, alias: String) = launch {
         settings.setAlias(device.key, alias.ifBlank { null })
         val devices = io { repo.decorate(recentDevices) }
-        _state.update { it.copy(aliasTarget = null, devices = devices) }
-        if (state.value.orders.isNotEmpty()) recomputeStats()
-        emit(UiEvent.Message(if (alias.isBlank()) "已恢复默认名称" else "已保存别名"))
+        val updatedTarget = devices.firstOrNull { it.key == device.key }
+        _state.update { it.copy(manageDeviceTarget = updatedTarget, devices = devices) }
+        recomputeAnalytics()
+        emit(UiEvent.Message(if (alias.isBlank()) "已恢复默认名称" else "已保存名称"))
     }
 
     fun setDefaultDevice(device: DeviceItem) = launch {
         settings.defaultDeviceKey = device.key
         val devices = io { repo.decorate(recentDevices) }
-        _state.update { it.copy(defaultDeviceKey = device.key, devices = devices) }
-        emit(UiEvent.Message("默认设备已置顶"))
+        val updatedTarget = devices.firstOrNull { it.key == device.key }
+        _state.update {
+            it.copy(
+                defaultDeviceKey = device.key,
+                devices = devices,
+                manageDeviceTarget = updatedTarget,
+            )
+        }
+        emit(UiEvent.Message("已设为常用主设备"))
     }
 
     fun removeDevice(device: DeviceItem) = launch {
         settings.removeManualDevice(device.key)
         val devices = io { repo.decorate(recentDevices) }
-        _state.update { it.copy(devices = devices, defaultDeviceKey = settings.defaultDeviceKey) }
-        if (state.value.orders.isNotEmpty()) recomputeStats()
+        _state.update {
+            it.copy(
+                devices = devices,
+                defaultDeviceKey = settings.defaultDeviceKey,
+                manageDeviceTarget = null,
+            )
+        }
+        recomputeAnalytics()
         emit(UiEvent.Message("已移除「${device.displayName}」"))
     }
 
-    // ---------- 扫码 ----------
+    // ---------- 扫码（扫码成功后直达接水确认面板） ----------
 
     fun onScanResult(raw: String) = launch {
         if (!state.value.loggedIn) return@launch
@@ -570,9 +596,18 @@ class MainViewModel(
             val device = repo.scanDevice(raw.trim())
             settings.addManualDevice(device)
             val devices = io { repo.decorate(recentDevices) }
-            _state.update { it.copy(devices = devices) }
-            if (state.value.orders.isNotEmpty()) recomputeStats()
-            emit(UiEvent.Message("已添加：${device.displayName}"))
+            val resolved = devices.firstOrNull { it.key == device.key } ?: device
+            val canOpenConfirm = canUseSessionActions() &&
+                state.value.sessions.none { it.mayStillBeRunning() }
+            _state.update {
+                it.copy(
+                    tab = Tab.Home,
+                    devices = devices,
+                    confirmDevice = if (canOpenConfirm) resolved else it.confirmDevice,
+                )
+            }
+            recomputeAnalytics()
+            emit(UiEvent.Message("已识别：${resolved.displayName}"))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -580,25 +615,125 @@ class MainViewModel(
         }
     }
 
-    // ---------- 统计 ----------
+    // ---------- 统计、搜索与导出 ----------
 
     fun setStatsRange(range: Stats.Range) {
         _state.update { it.copy(statsRange = range) }
-        recomputeStats()
+        recomputeAnalytics()
     }
 
-    private fun recomputeStats() {
-        val records = state.value.orders
-        val range = state.value.statsRange
-        val filtered = Stats.filter(records, range)
-        _state.update {
-            it.copy(
-                rangeOrders = filtered,
-                statsSummary = Stats.summarize(filtered, it.normalPrice, it.hotPrice),
-                deviceStats = Stats.byDevice(filtered, it.devices),
-                weekTrend = Stats.last7Days(records),
+    fun setOrderSearchQuery(query: String) {
+        _state.update { s ->
+            s.copy(
+                orderSearchQuery = query,
+                filteredRangeOrders = OrderFilter.filter(
+                    records = s.rangeOrders,
+                    query = query,
+                    selectedDeviceKey = s.selectedDeviceFilterKey,
+                    devices = s.devices,
+                ),
             )
         }
+    }
+
+    fun setSelectedDeviceFilter(deviceKey: String?) {
+        _state.update { s ->
+            val next = if (s.selectedDeviceFilterKey == deviceKey) null else deviceKey
+            s.copy(
+                selectedDeviceFilterKey = next,
+                filteredRangeOrders = OrderFilter.filter(
+                    records = s.rangeOrders,
+                    query = s.orderSearchQuery,
+                    selectedDeviceKey = next,
+                    devices = s.devices,
+                ),
+            )
+        }
+    }
+
+    fun buildCsvExport(): String {
+        val s = state.value
+        return OrderExport.toCsv(
+            records = s.filteredRangeOrders.ifEmpty { s.rangeOrders },
+            normalRate = s.normalPrice,
+            hotRate = s.hotPrice,
+            devices = s.devices,
+        )
+    }
+
+    fun buildPeriodSummary(): String {
+        val s = state.value
+        val summary = s.statsSummary ?: Stats.summarize(s.rangeOrders, s.normalPrice, s.hotPrice)
+        return OrderExport.toPeriodSummaryText(
+            rangeLabel = s.statsRange.label,
+            summary = summary,
+            topDevice = s.deviceStats.firstOrNull(),
+        )
+    }
+
+    fun buildReceiptText(order: OrderRecord): String {
+        val s = state.value
+        val displayName = s.devices.firstOrNull { it.key == order.deviceKey }?.displayName ?: order.goodsName
+        return OrderExport.toReceiptText(
+            order = order,
+            normalRate = s.normalPrice,
+            hotRate = s.hotPrice,
+            displayName = displayName,
+        )
+    }
+
+    private fun recomputeAnalytics() {
+        val s = state.value
+        val records = s.orders
+        val range = s.statsRange
+        val rangeOrders = Stats.filter(records, range)
+        val filtered = OrderFilter.filter(
+            records = rangeOrders,
+            query = s.orderSearchQuery,
+            selectedDeviceKey = s.selectedDeviceFilterKey,
+            devices = s.devices,
+        )
+        val todayHydration = HydrationInsights.computeToday(
+            records = records,
+            normalRate = s.normalPrice,
+            hotRate = s.hotPrice,
+            dailyGoalMl = s.dailyGoalMl,
+        )
+        val forecast = HydrationInsights.computeBalanceForecast(
+            balance = s.balance,
+            records = records,
+            lowBalanceThresholdYuan = s.lowBalanceThresholdYuan,
+        )
+        val usageMap = HydrationInsights.deviceUsageMap(records, s.devices)
+        val habit = HydrationInsights.computeHabit(records)
+
+        _state.update {
+            it.copy(
+                rangeOrders = rangeOrders,
+                filteredRangeOrders = filtered,
+                statsSummary = Stats.summarize(rangeOrders, it.normalPrice, it.hotPrice),
+                deviceStats = Stats.byDevice(rangeOrders, it.devices),
+                weekTrend = Stats.last7Days(
+                    records = records,
+                    normalRate = it.normalPrice,
+                    hotRate = it.hotPrice,
+                ),
+                todayHydration = todayHydration,
+                balanceForecast = forecast,
+                deviceUsage = usageMap,
+                habitSummary = habit,
+            )
+        }
+    }
+
+    private fun recomputeBalanceForecast() {
+        val s = state.value
+        val forecast = HydrationInsights.computeBalanceForecast(
+            balance = s.balance,
+            records = s.orders,
+            lowBalanceThresholdYuan = s.lowBalanceThresholdYuan,
+        )
+        _state.update { it.copy(balanceForecast = forecast) }
     }
 
     // ---------- 设置 ----------
@@ -606,18 +741,33 @@ class MainViewModel(
     fun setNormalPrice(value: Double) {
         settings.normalPricePerLiter = value
         _state.update { it.copy(normalPrice = value) }
-        recomputeStats()
+        recomputeAnalytics()
     }
 
     fun setHotPrice(value: Double) {
         settings.hotPricePerLiter = value
         _state.update { it.copy(hotPrice = value) }
-        recomputeStats()
+        recomputeAnalytics()
     }
 
     fun setShowWaterEstimate(value: Boolean) {
         settings.showWaterEstimate = value
         _state.update { it.copy(showWaterEstimate = value) }
+    }
+
+    fun setDailyGoalMl(ml: Int) {
+        val clamped = ml.coerceIn(SettingsStore.MIN_DAILY_GOAL_ML, SettingsStore.MAX_DAILY_GOAL_ML)
+        settings.dailyGoalMl = clamped
+        _state.update { it.copy(dailyGoalMl = clamped) }
+        recomputeAnalytics()
+    }
+
+    fun setLowBalanceThreshold(yuan: Double) {
+        if (!yuan.isFinite() || yuan < 0.0) return
+        val clamped = yuan.coerceIn(0.0, SettingsStore.MAX_LOW_BALANCE_THRESHOLD)
+        settings.lowBalanceThresholdYuan = clamped
+        _state.update { it.copy(lowBalanceThresholdYuan = clamped) }
+        recomputeBalanceForecast()
     }
 
     fun setThemeMode(mode: Int) {
@@ -654,8 +804,14 @@ class MainViewModel(
         clearingOrders = true
         try {
             repo.clearOrders()
-            _state.update { it.copy(orders = emptyList()) }
-            recomputeStats()
+            _state.update {
+                it.copy(
+                    orders = emptyList(),
+                    orderSearchQuery = "",
+                    selectedDeviceFilterKey = null,
+                )
+            }
+            recomputeAnalytics()
             emit(UiEvent.Message("已清空本地记录"))
         } catch (e: CancellationException) {
             throw e
@@ -680,7 +836,7 @@ class MainViewModel(
                 defaultDeviceKey = settings.defaultDeviceKey,
             )
         }
-        recomputeStats()
+        recomputeAnalytics()
     }
 
     private fun canUseSessionActions(): Boolean =
@@ -695,7 +851,7 @@ class MainViewModel(
     private suspend fun refreshOrdersAndSessions(update: (UiState) -> UiState = { it }) {
         val (orders, sessions) = io { repo.localOrders() to repo.sessions() }
         _state.update { update(it).copy(orders = orders, sessions = sessions) }
-        recomputeStats()
+        recomputeAnalytics()
     }
 
     private suspend fun <T> io(block: () -> T): T = withContext(Dispatchers.IO) { block() }
@@ -709,7 +865,6 @@ class MainViewModel(
         else -> e.message ?: "未知错误"
     }
 
-    /** 会话失效时自动登出并提示 */
     private fun handleSessionError(e: Throwable) {
         if (e is AppError.SessionExpired) {
             endSession("登录已过期，请重新登录")

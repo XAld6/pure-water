@@ -2,6 +2,7 @@ package com.water.pure.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.core.content.edit
 
 /**
  * 本地偏好设置：设备别名、默认设备、单价换算、主题模式、支付相关开关等。不含任何敏感凭证。
@@ -172,6 +173,24 @@ class SettingsStore internal constructor(
             runCatching { prefs.edit().putBoolean(KEY_USE_POINTS, value).apply() }
         }
 
+    /** 每日饮水目标（毫升），默认 1500mL，范围 300..5000mL */
+    var dailyGoalMl: Int
+        get() = safeInt(KEY_DAILY_GOAL_ML, DEFAULT_DAILY_GOAL_ML).coerceIn(MIN_DAILY_GOAL_ML, MAX_DAILY_GOAL_ML)
+        set(value) {
+            val clamped = value.coerceIn(MIN_DAILY_GOAL_ML, MAX_DAILY_GOAL_ML)
+            runCatching { prefs.edit { putInt(KEY_DAILY_GOAL_ML, clamped) } }
+        }
+
+    /** 低余额提醒阈值（元），0 表示关闭提醒，默认 2.0 元 */
+    var lowBalanceThresholdYuan: Double
+        get() = safeNonNegativeDouble(KEY_LOW_BALANCE_THRESHOLD, DEFAULT_LOW_BALANCE_THRESHOLD)
+            .coerceIn(0.0, MAX_LOW_BALANCE_THRESHOLD)
+        set(value) {
+            if (!value.isFinite() || value < 0.0) return
+            val clamped = value.coerceIn(0.0, MAX_LOW_BALANCE_THRESHOLD)
+            runCatching { prefs.edit { putString(KEY_LOW_BALANCE_THRESHOLD, clamped.toString()) } }
+        }
+
     // ---------- 安全读取 ----------
 
     private fun safeString(key: String): String? = try {
@@ -184,7 +203,7 @@ class SettingsStore internal constructor(
         prefs.getInt(key, default)
     } catch (e: Throwable) {
         // 类型不匹配时清除脏数据，避免下次再崩
-        runCatching { prefs.edit().remove(key).apply() }
+        runCatching { prefs.edit { remove(key) } }
         default
     }
 
@@ -196,7 +215,7 @@ class SettingsStore internal constructor(
             is Float -> raw.toString().toDoubleOrNull()
             is Number -> raw.toDouble()
             else -> {
-                runCatching { prefs.edit().remove(key).apply() }
+                runCatching { prefs.edit { remove(key) } }
                 null
             }
         }
@@ -206,8 +225,22 @@ class SettingsStore internal constructor(
     private fun safeBoolean(key: String, default: Boolean): Boolean = try {
         prefs.getBoolean(key, default)
     } catch (e: Throwable) {
-        runCatching { prefs.edit().remove(key).apply() }
+        runCatching { prefs.edit { remove(key) } }
         default
+    }
+
+    private fun safeNonNegativeDouble(key: String, default: Double): Double {
+        val raw = runCatching { prefs.all[key] }.getOrNull() ?: return default
+        val parsed = when (raw) {
+            is String -> raw.toDoubleOrNull()
+            is Float -> raw.toString().toDoubleOrNull()
+            is Number -> raw.toDouble()
+            else -> {
+                runCatching { prefs.edit { remove(key) } }
+                null
+            }
+        }
+        return parsed?.takeIf { it.isFinite() && it >= 0.0 } ?: default
     }
 
     companion object {
@@ -219,11 +252,20 @@ class SettingsStore internal constructor(
         const val KEY_MANUAL_DEVICES = "manual_devices"
         const val KEY_AFTER_PAY_CONSENT = "after_pay_consented"
         const val KEY_USE_POINTS = "use_points"
+        const val KEY_DAILY_GOAL_ML = "daily_goal_ml"
+        const val KEY_LOW_BALANCE_THRESHOLD = "low_balance_threshold_yuan"
 
         /** 直饮水默认 0.2 元/升 */
         const val DEFAULT_NORMAL_PRICE = 0.2f
         /** 开水默认 0.3 元/升 */
         const val DEFAULT_HOT_PRICE = 0.3f
+        /** 每日饮水目标默认 1500mL */
+        const val DEFAULT_DAILY_GOAL_ML = 1500
+        const val MIN_DAILY_GOAL_ML = 300
+        const val MAX_DAILY_GOAL_ML = 5000
+        /** 低余额提醒默认 2.0 元 */
+        const val DEFAULT_LOW_BALANCE_THRESHOLD = 2.0
+        const val MAX_LOW_BALANCE_THRESHOLD = 100.0
 
         /** 设备名是否表示开水设备 */
         fun isHotWater(deviceName: String): Boolean {

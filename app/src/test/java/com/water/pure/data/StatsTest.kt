@@ -166,4 +166,14 @@ class StatsTest {
         assertTrue(SettingsStore.isHotWater("Hot Water"))
         assertFalse(SettingsStore.isHotWater("直饮水"))
     }
+
+    @Test fun weekRangeAndLast7DaysLitersWorkCorrectly() {
+        val now = 1_700_000_000_000L
+        val inside = record("IN", goods = "直饮水", origin = "0.20", pay = "0.20", at = now - 2L * 24 * 3600 * 1000)
+        val outside = record("OUT", goods = "直饮水", origin = "0.20", pay = "0.20", at = now - 10L * 24 * 3600 * 1000)
+        assertEquals(listOf("IN"), Stats.filter(listOf(inside, outside), Stats.Range.WEEK, now).map { it.orderNo })
+
+        val days = Stats.last7Days(listOf(inside, outside), now, normalRate = 0.20, hotRate = 0.30)
+        assertEquals(1.0, days.sumOf { it.estimatedLiters }, 1e-9)
+    }
 }

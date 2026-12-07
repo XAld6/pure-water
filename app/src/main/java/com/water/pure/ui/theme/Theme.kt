@@ -1,131 +1,168 @@
 package com.water.pure.ui.theme
 
-import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
-
-private val LightScheme = lightColorScheme(
-    primary = primaryLight,
-    onPrimary = onPrimaryLight,
-    primaryContainer = primaryContainerLight,
-    onPrimaryContainer = onPrimaryContainerLight,
-    secondary = secondaryLight,
-    onSecondary = onSecondaryLight,
-    secondaryContainer = secondaryContainerLight,
-    onSecondaryContainer = onSecondaryContainerLight,
-    tertiary = tertiaryLight,
-    onTertiary = onTertiaryLight,
-    tertiaryContainer = tertiaryContainerLight,
-    onTertiaryContainer = onTertiaryContainerLight,
-    error = errorLight,
-    onError = onErrorLight,
-    errorContainer = errorContainerLight,
-    onErrorContainer = onErrorContainerLight,
-    background = backgroundLight,
-    onBackground = onBackgroundLight,
-    surface = surfaceLight,
-    onSurface = onSurfaceLight,
-    surfaceVariant = surfaceVariantLight,
-    onSurfaceVariant = onSurfaceVariantLight,
-    outline = outlineLight,
-    outlineVariant = outlineVariantLight,
-    scrim = scrimLight,
-    inverseSurface = inverseSurfaceLight,
-    inverseOnSurface = inverseOnSurfaceLight,
-    inversePrimary = inversePrimaryLight,
-    surfaceDim = surfaceDimLight,
-    surfaceBright = surfaceBrightLight,
-    surfaceContainerLowest = surfaceContainerLowestLight,
-    surfaceContainerLow = surfaceContainerLowLight,
-    surfaceContainer = surfaceContainerLight,
-    surfaceContainerHigh = surfaceContainerHighLight,
-    surfaceContainerHighest = surfaceContainerHighestLight,
-)
-
-private val DarkScheme = darkColorScheme(
-    primary = primaryDark,
-    onPrimary = onPrimaryDark,
-    primaryContainer = primaryContainerDark,
-    onPrimaryContainer = onPrimaryContainerDark,
-    secondary = secondaryDark,
-    onSecondary = onSecondaryDark,
-    secondaryContainer = secondaryContainerDark,
-    onSecondaryContainer = onSecondaryContainerDark,
-    tertiary = tertiaryDark,
-    onTertiary = onTertiaryDark,
-    tertiaryContainer = tertiaryContainerDark,
-    onTertiaryContainer = onTertiaryContainerDark,
-    error = errorDark,
-    onError = onErrorDark,
-    errorContainer = errorContainerDark,
-    onErrorContainer = onErrorContainerDark,
-    background = backgroundDark,
-    onBackground = onBackgroundDark,
-    surface = surfaceDark,
-    onSurface = onSurfaceDark,
-    surfaceVariant = surfaceVariantDark,
-    onSurfaceVariant = onSurfaceVariantDark,
-    outline = outlineDark,
-    outlineVariant = outlineVariantDark,
-    scrim = scrimDark,
-    inverseSurface = inverseSurfaceDark,
-    inverseOnSurface = inverseOnSurfaceDark,
-    inversePrimary = inversePrimaryDark,
-    surfaceDim = surfaceDimDark,
-    surfaceBright = surfaceBrightDark,
-    surfaceContainerLowest = surfaceContainerLowestDark,
-    surfaceContainerLow = surfaceContainerLowDark,
-    surfaceContainer = surfaceContainerDark,
-    surfaceContainerHigh = surfaceContainerHighDark,
-    surfaceContainerHighest = surfaceContainerHighestDark,
-)
 
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
 
-/** 玻璃感扩展色 */
-data class GlassColors(
-    val glassSurface: Color,
-    val waveStart: Color,
-    val waveEnd: Color,
-    val bubble: Color,
-    val money: Color,
-    /** 承载白色大字的深水渐变（保证对比度） */
-    val heroStart: Color,
-    val heroEnd: Color,
-    val onHero: Color,
+/** 苹果风格语义令牌集合，供全应用设计系统组件统一消费 */
+@Immutable
+data class AppleColors(
+    val isDark: Boolean,
+    val canvas: Color,
+    val card: Color,
+    val cardSecondary: Color,
+    val fill: Color,
+    val fillSecondary: Color,
+    val separator: Color,
+    val cardStroke: Color,
+    val labelPrimary: Color,
+    val labelSecondary: Color,
+    val labelTertiary: Color,
+    val accent: Color,
+    val aqua: Color,
+    val teal: Color,
+    val indigo: Color,
+    val green: Color,
+    val orange: Color,
+    val red: Color,
+    val glassChrome: Color,
+    val glassRimTop: Color,
+    val glassRimBottom: Color,
+    val walletStart: Color,
+    val walletMid: Color,
+    val walletEnd: Color,
+    val onWallet: Color,
 )
 
-val LocalGlassColors = staticCompositionLocalOf {
-    GlassColors(
-        glassSurface = glassLight,
-        waveStart = waveStartLight,
-        waveEnd = waveEndLight,
-        bubble = bubbleHighlight,
-        money = moneyGreenLight,
-        heroStart = heroStartLight,
-        heroEnd = heroEndLight,
-        onHero = Color.White,
-    )
-}
+private val AppleLightTokens = AppleColors(
+    isDark = false,
+    canvas = appleCanvasLight,
+    card = appleCardLight,
+    cardSecondary = appleCardSecondaryLight,
+    fill = appleFillLight,
+    fillSecondary = appleFillSecondaryLight,
+    separator = appleSeparatorLight,
+    cardStroke = appleCardStrokeLight,
+    labelPrimary = appleLabelPrimaryLight,
+    labelSecondary = appleLabelSecondaryLight,
+    labelTertiary = appleLabelTertiaryLight,
+    accent = appleBlueLight,
+    aqua = appleAquaLight,
+    teal = appleTealLight,
+    indigo = appleIndigoLight,
+    green = appleGreenLight,
+    orange = appleOrangeLight,
+    red = appleRedLight,
+    glassChrome = appleGlassChromeLight,
+    glassRimTop = appleGlassRimTopLight,
+    glassRimBottom = appleGlassRimBottomLight,
+    walletStart = appleWalletStartLight,
+    walletMid = appleWalletMidLight,
+    walletEnd = appleWalletEndLight,
+    onWallet = Color.White,
+)
 
-/**
- * 应用主题：清爽水蓝玻璃感。
- *
- * 默认关闭动态取色以保证水蓝品牌色的一致表达（用户可在设置中开启）。
- */
+private val AppleDarkTokens = AppleColors(
+    isDark = true,
+    canvas = appleCanvasDark,
+    card = appleCardDark,
+    cardSecondary = appleCardSecondaryDark,
+    fill = appleFillDark,
+    fillSecondary = appleFillSecondaryDark,
+    separator = appleSeparatorDark,
+    cardStroke = appleCardStrokeDark,
+    labelPrimary = appleLabelPrimaryDark,
+    labelSecondary = appleLabelSecondaryDark,
+    labelTertiary = appleLabelTertiaryDark,
+    accent = appleBlueDark,
+    aqua = appleAquaDark,
+    teal = appleTealDark,
+    indigo = appleIndigoDark,
+    green = appleGreenDark,
+    orange = appleOrangeDark,
+    red = appleRedDark,
+    glassChrome = appleGlassChromeDark,
+    glassRimTop = appleGlassRimTopDark,
+    glassRimBottom = appleGlassRimBottomDark,
+    walletStart = appleWalletStartDark,
+    walletMid = appleWalletMidDark,
+    walletEnd = appleWalletEndDark,
+    onWallet = Color.White,
+)
+
+val LocalAppleColors = staticCompositionLocalOf { AppleLightTokens }
+
+private val MaterialLightScheme = lightColorScheme(
+    primary = appleBlueLight,
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFFE5F1FF),
+    onPrimaryContainer = Color(0xFF003B7A),
+    secondary = appleAquaLight,
+    onSecondary = Color.White,
+    secondaryContainer = Color(0xFFE6F6FD),
+    onSecondaryContainer = Color(0xFF0B465F),
+    tertiary = appleIndigoLight,
+    onTertiary = Color.White,
+    error = appleRedLight,
+    onError = Color.White,
+    errorContainer = Color(0xFFFFE5E4),
+    onErrorContainer = Color(0xFF7A140F),
+    background = appleCanvasLight,
+    onBackground = appleLabelPrimaryLight,
+    surface = appleCardLight,
+    onSurface = appleLabelPrimaryLight,
+    surfaceVariant = appleCardSecondaryLight,
+    onSurfaceVariant = appleLabelSecondaryLight,
+    outline = appleLabelTertiaryLight,
+    outlineVariant = appleSeparatorLight,
+    surfaceContainerLowest = appleCardLight,
+    surfaceContainerLow = appleCardLight,
+    surfaceContainer = appleCardSecondaryLight,
+    surfaceContainerHigh = Color(0xFFEAEAEF),
+    surfaceContainerHighest = Color(0xFFE2E2E8),
+)
+
+private val MaterialDarkScheme = darkColorScheme(
+    primary = appleBlueDark,
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFF0A2E57),
+    onPrimaryContainer = Color(0xFFCDE5FF),
+    secondary = appleAquaDark,
+    onSecondary = Color(0xFF002D3E),
+    secondaryContainer = Color(0xFF103747),
+    onSecondaryContainer = Color(0xFFC9EEFF),
+    tertiary = appleIndigoDark,
+    onTertiary = Color.White,
+    error = appleRedDark,
+    onError = Color.White,
+    errorContainer = Color(0xFF4D1411),
+    onErrorContainer = Color(0xFFFFD8D5),
+    background = appleCanvasDark,
+    onBackground = appleLabelPrimaryDark,
+    surface = appleCardDark,
+    onSurface = appleLabelPrimaryDark,
+    surfaceVariant = appleCardSecondaryDark,
+    onSurfaceVariant = appleLabelSecondaryDark,
+    outline = appleLabelTertiaryDark,
+    outlineVariant = appleSeparatorDark,
+    surfaceContainerLowest = appleCanvasDark,
+    surfaceContainerLow = appleCardDark,
+    surfaceContainer = appleCardDark,
+    surfaceContainerHigh = appleCardSecondaryDark,
+    surfaceContainerHighest = Color(0xFF3A3A3C),
+)
+
 @Composable
 fun PureWaterTheme(
     themeMode: ThemeMode = ThemeMode.SYSTEM,
-    dynamicColor: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val darkTheme = when (themeMode) {
@@ -134,27 +171,10 @@ fun PureWaterTheme(
         ThemeMode.DARK -> true
     }
 
-    val colorScheme = when {
-        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            val context = LocalContext.current
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        }
-        darkTheme -> DarkScheme
-        else -> LightScheme
-    }
+    val appleColors = if (darkTheme) AppleDarkTokens else AppleLightTokens
+    val colorScheme = if (darkTheme) MaterialDarkScheme else MaterialLightScheme
 
-    val glass = GlassColors(
-        glassSurface = if (darkTheme) glassDark else glassLight,
-        waveStart = if (darkTheme) waveStartDark else waveStartLight,
-        waveEnd = if (darkTheme) waveEndDark else waveEndLight,
-        bubble = bubbleHighlight,
-        money = if (darkTheme) moneyGreenDark else moneyGreenLight,
-        heroStart = if (darkTheme) heroStartDark else heroStartLight,
-        heroEnd = if (darkTheme) heroEndDark else heroEndLight,
-        onHero = Color.White,
-    )
-
-    CompositionLocalProvider(LocalGlassColors provides glass) {
+    CompositionLocalProvider(LocalAppleColors provides appleColors) {
         MaterialTheme(
             colorScheme = colorScheme,
             typography = AppTypography,

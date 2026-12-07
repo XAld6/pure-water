@@ -1,5 +1,11 @@
 package com.water.pure.ui.screen
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,55 +20,64 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Logout
-import androidx.compose.material.icons.outlined.DarkMode
-import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.Security
-import androidx.compose.material.icons.outlined.WaterDrop
-import androidx.compose.material.icons.outlined.ExpandLess
-import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.ConfirmationNumber
+import androidx.compose.material.icons.rounded.CreditCard
+import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.FileDownload
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.TrackChanges
+import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.Switch
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.text.KeyboardOptions
+import com.water.pure.BuildConfig
 import com.water.pure.ui.UiState
-import com.water.pure.ui.component.LiquidGlass
+import com.water.pure.ui.designsystem.AppleDivider
+import com.water.pure.ui.designsystem.AppleIconBadge
+import com.water.pure.ui.designsystem.AppleInsetGroup
+import com.water.pure.ui.designsystem.AppleLargeHeader
+import com.water.pure.ui.designsystem.AppleSectionHeader
+import com.water.pure.ui.designsystem.AppleSegmentedControl
+import com.water.pure.ui.designsystem.AppleSwitch
+import com.water.pure.ui.designsystem.AppleTonalButton
+import com.water.pure.ui.theme.LocalAppleColors
+import com.water.pure.ui.theme.tabular
 import java.math.BigDecimal
+import java.util.Locale
 
 /**
- * 设置页：登录、显示与隐私。
- *
- * 相比原项目：
- * - 原项目把「查看 Token」做成首页显眼按钮，等于鼓励用户截图分享凭证；
- *   本设计移除该入口，凭证只供请求层使用。
- * - 新增单价换算设置，让「估算水量」可按学校实际价格校准。
+ * 设置页：纯正 Apple iOS Settings Grouped Inset List。
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     state: UiState,
@@ -71,397 +86,456 @@ fun SettingsScreen(
     onSendCode: () -> Unit,
     onLogin: () -> Unit,
     onLogout: () -> Unit,
+    onOpenGoalSheet: () -> Unit,
     onNormalPriceChange: (Double) -> Unit,
     onHotPriceChange: (Double) -> Unit,
     onShowEstimateChange: (Boolean) -> Unit,
     onThemeModeChange: (Int) -> Unit,
     onAfterPayConsentChange: (Boolean) -> Unit,
     onUsePointsChange: (Boolean) -> Unit,
+    onExportCsv: () -> Unit,
     onClearOrders: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val apple = LocalAppleColors.current
     var confirmLogout by remember { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
+    var privacyExpanded by remember { mutableStateOf(false) }
     var normalText by remember { mutableStateOf(formatPriceText(state.normalPrice)) }
     var hotText by remember { mutableStateOf(formatPriceText(state.hotPrice)) }
 
-    Scaffold(
-        modifier = modifier,
-        topBar = {
-            TopAppBar(
-                title = { Text("设置", style = MaterialTheme.typography.titleLarge) },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                ),
-            )
-        },
-    ) { padding ->
-        if (state.authChecking) {
-            Box(modifier = Modifier.fillMaxSize().padding(padding))
-            return@Scaffold
-        }
-        // 未登录：整页显示带吉祥物的登录视图
-        if (!state.loggedIn) {
-            Box(modifier = Modifier.fillMaxSize().padding(padding)) {
-                LoginView(
-                    state = state,
-                    onPhoneChange = onPhoneChange,
-                    onCodeChange = onCodeChange,
-                    onSendCode = onSendCode,
-                    onLogin = onLogin,
-                )
-            }
-            return@Scaffold
+    if (state.authChecking) {
+        Box(modifier = modifier.fillMaxSize().background(apple.canvas))
+        return
+    }
+
+    if (!state.loggedIn) {
+        LoginView(
+            state = state,
+            onPhoneChange = onPhoneChange,
+            onCodeChange = onCodeChange,
+            onSendCode = onSendCode,
+            onLogin = onLogin,
+            modifier = modifier,
+        )
+        return
+    }
+
+    LazyColumn(
+        modifier = modifier
+            .fillMaxSize()
+            .background(apple.canvas),
+        contentPadding = PaddingValues(bottom = 112.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        item(key = "header") {
+            AppleLargeHeader(title = "设置", eyebrow = "偏好与账户")
         }
 
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding),
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            // 账号（已登录）
-            item(key = "account") {
-                SettingsCard(title = "账号") {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+        // 1. 账号卡片
+        item(key = "account") {
+            AppleInsetGroup(modifier = Modifier.padding(horizontal = 20.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(46.dp)
+                            .clip(CircleShape)
+                            .background(apple.accent.copy(alpha = if (apple.isDark) 0.22f else 0.12f)),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Column {
-                            Text("已登录", style = MaterialTheme.typography.bodyLarge)
-                            Text(
-                                text = "凭证已加密保存在本机",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        OutlinedButton(
-                            onClick = { confirmLogout = true },
-                            shape = RoundedCornerShape(12.dp),
-                        ) {
-                            Icon(Icons.AutoMirrored.Outlined.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.size(6.dp))
-                            Text("退出")
-                        }
-                    }
-                }
-            }
-
-            // 支付与扣款：先享后付（小额免密）与积分抵扣都必须由用户显式开启
-            item(key = "payment") {
-                SettingsCard(title = "支付与扣款") {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("允许先享后付（小额免密）", style = MaterialTheme.typography.bodyLarge)
-                            Text(
-                                text = "仅对当前账号生效，默认关闭。关闭后不再申请免密支付，" +
-                                    "但不会解除已在平台开通的协议。",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Spacer(Modifier.size(12.dp))
-                        Switch(
-                            checked = state.afterPayConsented,
-                            onCheckedChange = onAfterPayConsentChange,
-                            enabled = state.loggedIn,
+                        Icon(
+                            imageVector = Icons.Rounded.Person,
+                            contentDescription = null,
+                            tint = apple.accent,
+                            modifier = Modifier.size(24.dp),
                         )
                     }
-
-                    Spacer(Modifier.height(16.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("使用积分抵扣", style = MaterialTheme.typography.bodyLarge)
-                            Text(
-                                text = "关闭后，下单不再携带积分优惠，实付金额可能变高。",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Spacer(Modifier.size(12.dp))
-                        Switch(
-                            checked = state.usePoints,
-                            onCheckedChange = onUsePointsChange,
+                    Spacer(Modifier.width(13.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "已登录账号",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = apple.labelPrimary,
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = "凭证经 Keystore AES-GCM 加密保存在本机",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = apple.labelSecondary,
                         )
                     }
-
-                    Spacer(Modifier.height(12.dp))
-                    Text(
-                        text = "这两项都只影响下一次接水，可在接水确认面板里调整。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    Spacer(Modifier.width(8.dp))
+                    AppleTonalButton(
+                        text = "退出",
+                        onClick = { confirmLogout = true },
+                        icon = Icons.AutoMirrored.Rounded.Logout,
+                        tint = apple.red,
+                        height = 36.dp,
+                        cornerRadius = 18.dp,
                     )
                 }
             }
+        }
 
-            // 显示
-            item(key = "display") {
-                SettingsCard(title = "显示") {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Outlined.DarkMode, contentDescription = null, modifier = Modifier.size(20.dp))
-                            Spacer(Modifier.size(10.dp))
-                            Text("主题", style = MaterialTheme.typography.bodyLarge)
-                        }
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                        val labels = listOf("跟随系统", "浅色", "深色")
-                        labels.forEachIndexed { index, label ->
-                            SegmentedButton(
-                                selected = state.themeMode == index,
-                                onClick = { onThemeModeChange(index) },
-                                shape = SegmentedButtonDefaults.itemShape(index = index, count = labels.size),
-                            ) {
-                                Text(label)
-                            }
-                        }
-                    }
+        // 2. 饮水目标与水价校准
+        item(key = "hydration_group") {
+            Column(modifier = Modifier.padding(horizontal = 20.dp)) {
+                AppleSectionHeader("饮水与水价")
+                Spacer(Modifier.height(4.dp))
+                AppleInsetGroup {
+                    SettingsNavRow(
+                        icon = Icons.Rounded.TrackChanges,
+                        badgeColor = apple.aqua,
+                        title = "每日饮水目标",
+                        trailingText = "${state.dailyGoalMl} mL",
+                        onClick = onOpenGoalSheet,
+                    )
+                    AppleDivider(startIndent = 58.dp)
+                    SettingsNavRow(
+                        icon = Icons.Rounded.NotificationsActive,
+                        badgeColor = apple.orange,
+                        title = "低余额预警",
+                        trailingText = if (state.lowBalanceThresholdYuan <= 0.0) "关闭"
+                        else "≤ ¥%.0f".format(Locale.ROOT, state.lowBalanceThresholdYuan),
+                        onClick = onOpenGoalSheet,
+                    )
+                    AppleDivider(startIndent = 58.dp)
+                    SettingsSwitchRow(
+                        icon = Icons.Rounded.WaterDrop,
+                        badgeColor = apple.teal,
+                        title = "显示估算水量",
+                        subtitle = "按学校实际水价换算，仅供参考",
+                        checked = state.showWaterEstimate,
+                        onCheckedChange = onShowEstimateChange,
+                    )
 
-                    Spacer(Modifier.height(16.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                            Icon(Icons.Outlined.WaterDrop, contentDescription = null, modifier = Modifier.size(20.dp))
-                            Spacer(Modifier.size(10.dp))
-                            Column {
-                                Text("显示估算水量", style = MaterialTheme.typography.bodyLarge)
-                                Text(
-                                    text = "按单价换算，仅供参考",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                        Switch(
-                            checked = state.showWaterEstimate,
-                            onCheckedChange = onShowEstimateChange,
-                        )
-                    }
-
-                    if (state.showWaterEstimate) {
-                        Spacer(Modifier.height(12.dp))
-                        PriceField(
-                            label = "直饮水单价",
-                            text = normalText,
-                            onTextChange = { normalText = it },
-                            onValidValue = onNormalPriceChange,
-                            hint = "元/升",
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        PriceField(
-                            label = "开水单价",
-                            text = hotText,
-                            onTextChange = { hotText = it },
-                            onValidValue = onHotPriceChange,
-                            hint = "元/升",
-                        )
-                        Text(
-                            text = "设备名含「开水」按开水价计，其余按直饮水价计。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(top = 6.dp),
-                        )
-                    }
-                }
-            }
-
-            // 数据
-            item(key = "data") {
-                SettingsCard(title = "数据") {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("本地接水记录", style = MaterialTheme.typography.bodyLarge)
-                            Text(
-                                text = "共 ${state.orders.size} 条，仅保存在本机",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        OutlinedButton(
-                            onClick = { confirmClear = true },
-                            enabled = state.orders.isNotEmpty() && !state.syncingOrders && !state.sessionBusy,
-                            shape = RoundedCornerShape(12.dp),
-                        ) {
-                            Icon(Icons.Outlined.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.size(6.dp))
-                            Text("清空")
-                        }
-                    }
-                }
-            }
-
-            // 隐私说明（默认折叠，减少首屏信息量）
-            item(key = "privacy") {
-                var expanded by remember { mutableStateOf(false) }
-
-                LiquidGlass(modifier = Modifier.fillMaxWidth(), cornerRadius = 20.dp) {
-                    Column(modifier = Modifier.padding(18.dp)) {
-                        Row(
+                    AnimatedVisibility(visible = state.showWaterEstimate) {
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { expanded = !expanded },
-                            verticalAlignment = Alignment.CenterVertically,
+                                .padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
                         ) {
+                            AppleDivider(startIndent = 0.dp)
+                            Spacer(Modifier.height(12.dp))
+                            PriceField(
+                                label = "直饮水单价",
+                                text = normalText,
+                                onTextChange = { normalText = it },
+                                onValidValue = onNormalPriceChange,
+                                hint = "元/升",
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            PriceField(
+                                label = "开水单价",
+                                text = hotText,
+                                onTextChange = { hotText = it },
+                                onValidValue = onHotPriceChange,
+                                hint = "元/升",
+                            )
                             Text(
-                                text = "隐私与安全",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.weight(1f),
+                                text = "设备名含「开水/热水」按开水价计，其余按直饮水价计。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = apple.labelTertiary,
+                                modifier = Modifier.padding(top = 6.dp),
                             )
-                            // 折叠态给出摘要，展开后显示详情
-                            if (!expanded) {
-                                Text(
-                                    text = "加密 · 无广告 · 无追踪",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                Spacer(Modifier.size(6.dp))
-                            }
-                            Icon(
-                                imageVector = if (expanded) Icons.Outlined.ExpandLess
-                                else Icons.Outlined.ExpandMore,
-                                contentDescription = if (expanded) "收起" else "展开",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
-
-                        AnimatedVisibility(
-                            visible = expanded,
-                            enter = androidx.compose.animation.expandVertically() +
-                                androidx.compose.animation.fadeIn(),
-                            exit = androidx.compose.animation.shrinkVertically() +
-                                androidx.compose.animation.fadeOut(),
-                        ) {
-                            Column(modifier = Modifier.padding(top = 14.dp)) {
-                                InfoLine(Icons.Outlined.Security, "凭证加密存储", "凭证使用 Android Keystore 管理的密钥加密后保存在本机。")
-                                Spacer(Modifier.height(10.dp))
-                                InfoLine(Icons.Outlined.Info, "只连官方服务器", "本应用仅请求 userapi.qiekj.com，不含任何第三方统计与广告 SDK。")
-                                Spacer(Modifier.height(10.dp))
-                                InfoLine(Icons.Outlined.WaterDrop, "不采集定位", "接水前只向平台上报设备标识用于风控校验，不申请、不上传地理位置权限与坐标。")
-                                Spacer(Modifier.height(10.dp))
-                                InfoLine(Icons.Outlined.WaterDrop, "无广告", "不加载任何开屏、弹窗或支付后跳转广告。")
-                            }
                         }
                     }
                 }
             }
+        }
 
-            item(key = "about") {
-                Text(
-                    // 版本号从 BuildConfig 读取，与 Gradle 配置自动同步，
-                    // 避免硬编码导致界面版本与实际安装包不一致
-                    text = "纯净饮水 v${com.water.pure.BuildConfig.VERSION_NAME} · 非官方客户端，仅供个人学习使用",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(vertical = 16.dp),
-                )
+        // 3. 支付与授权
+        item(key = "payment_group") {
+            Column(modifier = Modifier.padding(horizontal = 20.dp)) {
+                AppleSectionHeader("支付与授权")
+                Spacer(Modifier.height(4.dp))
+                AppleInsetGroup {
+                    SettingsSwitchRow(
+                        icon = Icons.Rounded.CreditCard,
+                        badgeColor = apple.green,
+                        title = "允许先享后付（小额免密）",
+                        subtitle = "按当前账号隔离保存，默认关闭；关闭不影响已在支付平台开通的协议",
+                        checked = state.afterPayConsented,
+                        onCheckedChange = onAfterPayConsentChange,
+                    )
+                    AppleDivider(startIndent = 58.dp)
+                    SettingsSwitchRow(
+                        icon = Icons.Rounded.ConfirmationNumber,
+                        badgeColor = apple.indigo,
+                        title = "使用积分抵扣",
+                        subtitle = "关闭后接水下单不再携带积分优惠",
+                        checked = state.usePoints,
+                        onCheckedChange = onUsePointsChange,
+                    )
+                }
             }
+        }
+
+        // 4. 外观主题
+        item(key = "appearance_group") {
+            Column(modifier = Modifier.padding(horizontal = 20.dp)) {
+                AppleSectionHeader("外观")
+                Spacer(Modifier.height(4.dp))
+                AppleInsetGroup {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            AppleIconBadge(icon = Icons.Rounded.DarkMode, tint = apple.indigo)
+                            Spacer(Modifier.width(12.dp))
+                            Text(
+                                text = "深浅色外观",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = apple.labelPrimary,
+                            )
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        AppleSegmentedControl(
+                            items = listOf(0, 1, 2),
+                            selected = state.themeMode,
+                            label = {
+                                when (it) {
+                                    1 -> "浅色"
+                                    2 -> "深色"
+                                    else -> "跟随系统"
+                                }
+                            },
+                            onSelect = onThemeModeChange,
+                        )
+                    }
+                }
+            }
+        }
+
+        // 5. 数据与隐私
+        item(key = "data_privacy_group") {
+            Column(modifier = Modifier.padding(horizontal = 20.dp)) {
+                AppleSectionHeader("数据与隐私")
+                Spacer(Modifier.height(4.dp))
+                AppleInsetGroup {
+                    SettingsNavRow(
+                        icon = Icons.Rounded.FileDownload,
+                        badgeColor = apple.accent,
+                        title = "导出账单 CSV",
+                        trailingText = "${state.orders.size} 条",
+                        enabled = state.orders.isNotEmpty(),
+                        onClick = onExportCsv,
+                    )
+                    AppleDivider(startIndent = 58.dp)
+                    SettingsNavRow(
+                        icon = Icons.Rounded.DeleteOutline,
+                        badgeColor = apple.red,
+                        title = "清空本地接水记录",
+                        titleColor = if (state.orders.isNotEmpty()) apple.red else apple.labelTertiary,
+                        trailingText = "",
+                        enabled = state.orders.isNotEmpty() && !state.syncingOrders && !state.sessionBusy,
+                        onClick = { confirmClear = true },
+                    )
+                    AppleDivider(startIndent = 58.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { privacyExpanded = !privacyExpanded }
+                            .padding(horizontal = 16.dp, vertical = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        AppleIconBadge(icon = Icons.Rounded.Shield, tint = apple.green)
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "隐私与安全承诺",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = apple.labelPrimary,
+                            )
+                            if (!privacyExpanded) {
+                                Text(
+                                    text = "本地加密 · 零广告 · 不采集定位",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = apple.labelSecondary,
+                                )
+                            }
+                        }
+                        Icon(
+                            imageVector = if (privacyExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            contentDescription = if (privacyExpanded) "收起" else "展开",
+                            tint = apple.labelTertiary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+
+                    AnimatedVisibility(
+                        visible = privacyExpanded,
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut(),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            AppleDivider(startIndent = 0.dp)
+                            PrivacyItem(Icons.Rounded.Shield, "硬件级密钥保护", "凭证采用 Android Keystore AES-GCM 加密，不落入系统日志。")
+                            PrivacyItem(Icons.Rounded.Public, "仅直连官方接口", "仅请求 userapi.qiekj.com，不含任何第三方统计、埋点或广告 SDK。")
+                            PrivacyItem(Icons.Rounded.WaterDrop, "零定位零开屏", "不申请定位权限、不上传经纬度，无开屏与支付后跳转广告。")
+                        }
+                    }
+                }
+            }
+        }
+
+        // 6. 极简苹果风页脚
+        item(key = "footer") {
+            Text(
+                text = "纯净饮水 v${BuildConfig.VERSION_NAME}\n非官方开源客户端 · 仅供个人学习使用",
+                style = MaterialTheme.typography.bodySmall,
+                color = apple.labelTertiary,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 8.dp),
+            )
         }
     }
 
     if (confirmLogout) {
         AlertDialog(
             onDismissRequest = { confirmLogout = false },
-            title = { Text("退出登录？") },
-            text = { Text("退出后需要重新用手机号登录。本地接水记录会保留。") },
+            shape = RoundedCornerShape(24.dp),
+            containerColor = apple.card,
+            title = { Text("退出登录？", color = apple.labelPrimary) },
+            text = { Text("退出后需要重新通过手机验证码登录，本地历史记录会安全保留。", color = apple.labelSecondary) },
             confirmButton = {
                 TextButton(onClick = {
                     confirmLogout = false
                     onLogout()
-                }) { Text("退出") }
+                }) { Text("退出", color = apple.red, fontWeight = FontWeight.SemiBold) }
             },
             dismissButton = {
-                TextButton(onClick = { confirmLogout = false }) { Text("取消") }
+                TextButton(onClick = { confirmLogout = false }) { Text("取消", color = apple.accent) }
             },
-            shape = RoundedCornerShape(20.dp),
         )
     }
 
     if (confirmClear) {
         AlertDialog(
             onDismissRequest = { confirmClear = false },
-            title = { Text("清空本地记录？") },
-            text = { Text("此操作不可撤销，服务端的历史订单不受影响。") },
+            shape = RoundedCornerShape(24.dp),
+            containerColor = apple.card,
+            title = { Text("清空本地记录？", color = apple.labelPrimary) },
+            text = { Text("此操作仅清除本机缓存的订单历史，不影响服务端数据，随时可重新同步。", color = apple.labelSecondary) },
             confirmButton = {
                 TextButton(onClick = {
                     confirmClear = false
                     onClearOrders()
-                }) { Text("清空") }
+                }) { Text("清空", color = apple.red, fontWeight = FontWeight.SemiBold) }
             },
             dismissButton = {
-                TextButton(onClick = { confirmClear = false }) { Text("取消") }
+                TextButton(onClick = { confirmClear = false }) { Text("取消", color = apple.accent) }
             },
-            shape = RoundedCornerShape(20.dp),
         )
     }
 }
 
 @Composable
-private fun SettingsCard(title: String, content: @Composable () -> Unit) {
-    Column {
+private fun SettingsNavRow(
+    icon: ImageVector,
+    badgeColor: Color,
+    title: String,
+    trailingText: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    titleColor: Color? = null,
+) {
+    val apple = LocalAppleColors.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        AppleIconBadge(icon = icon, tint = badgeColor.copy(alpha = if (enabled) 1f else 0.38f))
+        Spacer(Modifier.width(12.dp))
         Text(
             text = title,
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(start = 4.dp, bottom = 8.dp),
+            style = MaterialTheme.typography.bodyLarge,
+            color = (titleColor ?: apple.labelPrimary).copy(alpha = if (enabled) 1f else 0.4f),
+            modifier = Modifier.weight(1f),
         )
-        LiquidGlass(modifier = Modifier.fillMaxWidth(), cornerRadius = 20.dp) {
-            Column(modifier = Modifier.padding(18.dp)) { content() }
+        if (trailingText.isNotEmpty()) {
+            Text(
+                text = trailingText,
+                style = MaterialTheme.typography.bodyMedium.tabular(),
+                color = apple.labelSecondary.copy(alpha = if (enabled) 1f else 0.4f),
+            )
+            Spacer(Modifier.width(4.dp))
         }
+        Icon(
+            imageVector = Icons.Rounded.ChevronRight,
+            contentDescription = null,
+            tint = apple.labelTertiary.copy(alpha = if (enabled) 1f else 0.35f),
+            modifier = Modifier.size(19.dp),
+        )
     }
 }
 
 @Composable
-private fun InfoLine(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+private fun SettingsSwitchRow(
+    icon: ImageVector,
+    badgeColor: Color,
     title: String,
-    description: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
 ) {
-    Row(modifier = Modifier.fillMaxWidth()) {
+    val apple = LocalAppleColors.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        AppleIconBadge(icon = icon, tint = badgeColor)
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                color = apple.labelPrimary,
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = apple.labelSecondary,
+            )
+        }
+        AppleSwitch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+@Composable
+private fun PrivacyItem(icon: ImageVector, title: String, desc: String) {
+    val apple = LocalAppleColors.current
+    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
         Icon(
             imageVector = icon,
             contentDescription = null,
-            modifier = Modifier.size(20.dp),
-            tint = MaterialTheme.colorScheme.primary,
+            tint = apple.accent,
+            modifier = Modifier.padding(top = 2.dp).size(17.dp),
         )
-        Spacer(Modifier.size(12.dp))
+        Spacer(Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            Text(
-                text = description,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Text(title, style = MaterialTheme.typography.labelLarge, color = apple.labelPrimary)
+            Text(desc, style = MaterialTheme.typography.bodySmall, color = apple.labelSecondary)
         }
     }
 }
 
-/** 单价输入框 */
 @Composable
 private fun PriceField(
     label: String,
@@ -470,6 +544,7 @@ private fun PriceField(
     onValidValue: (Double) -> Unit,
     hint: String,
 ) {
+    val apple = LocalAppleColors.current
     val parsed = text.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 }
     val isError = parsed == null
 
@@ -480,7 +555,8 @@ private fun PriceField(
         ) {
             Text(
                 text = label,
-                style = MaterialTheme.typography.bodyLarge,
+                style = MaterialTheme.typography.bodyMedium,
+                color = apple.labelPrimary,
                 modifier = Modifier.weight(1f),
             )
             OutlinedTextField(
@@ -489,19 +565,26 @@ private fun PriceField(
                     onTextChange(newText)
                     newText.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 }?.let(onValidValue)
                 },
-                modifier = Modifier.width(120.dp),
+                modifier = Modifier.width(130.dp),
                 singleLine = true,
                 isError = isError,
-                suffix = { Text(hint, style = MaterialTheme.typography.bodySmall) },
+                textStyle = MaterialTheme.typography.bodyMedium.tabular(),
+                suffix = { Text(hint, style = MaterialTheme.typography.labelSmall, color = apple.labelSecondary) },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 shape = RoundedCornerShape(12.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = apple.accent,
+                    unfocusedBorderColor = apple.separator,
+                    focusedContainerColor = apple.cardSecondary,
+                    unfocusedContainerColor = apple.cardSecondary,
+                ),
             )
         }
         if (isError) {
             Text(
-                text = "请输入大于 0 的数字，当前仍沿用上次有效单价",
+                text = "请输入大于 0 的数字，当前沿用上次有效单价",
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
+                color = apple.red,
                 modifier = Modifier.padding(top = 4.dp),
             )
         }

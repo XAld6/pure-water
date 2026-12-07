@@ -53,4 +53,20 @@ class SettingsStoreTest {
         assertEquals(0.25, reopened.normalPricePerLiter, 0.0)
         assertEquals(0.3, reopened.hotPricePerLiter, 0.0)
     }
+
+    @Test fun hydrationGoalAndLowBalanceThresholdClampAndPersist() {
+        val prefs = TestPreferences()
+        val settings = SettingsStore(prefs) { "account-a" }
+        assertEquals(SettingsStore.DEFAULT_DAILY_GOAL_ML, settings.dailyGoalMl)
+        assertEquals(SettingsStore.DEFAULT_LOW_BALANCE_THRESHOLD, settings.lowBalanceThresholdYuan, 1e-9)
+
+        settings.dailyGoalMl = 99999
+        settings.lowBalanceThresholdYuan = 5.0
+        val reopened = SettingsStore(prefs.reopen()) { "account-a" }
+        assertEquals(SettingsStore.MAX_DAILY_GOAL_ML, reopened.dailyGoalMl)
+        assertEquals(5.0, reopened.lowBalanceThresholdYuan, 1e-9)
+
+        settings.lowBalanceThresholdYuan = 0.0 // 允许关闭低余额提醒
+        assertEquals(0.0, SettingsStore(prefs.reopen()) { "account-a" }.lowBalanceThresholdYuan, 1e-9)
+    }
 }

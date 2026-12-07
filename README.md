@@ -1,28 +1,68 @@
-# 纯净饮水 Android v2.1.0
+# 纯净饮水 · Pure Water Android
 
-非官方 Android 客户端，仅供个人学习使用。**本仓库只保留 Android 端，iOS 工程已停止维护并移除。**
+> 极简、克制、无广告的校园/社区饮水 Android 客户端（非官方开源项目，仅供个人学习使用）。
+> 采用 **Kotlin + Jetpack Compose** 与 **Apple HIG（iOS 26 Liquid Glass）设计理念** 全面重塑交互体验。
 
-## 快速开始
+---
+
+## ⬇️ 快速下载安装
+
+| 入口 | 跳转链接 | 说明 |
+| --- | --- | --- |
+| **📦 最新版本发布页（推荐）** | 👉 [**前往 Gitee Releases 下载页**](https://gitee.com/niub66666/pure-water/releases) | 查看全部版本、更新日志与安装包校验值 |
+| **🚀 正式版 APK 直链下载** | 👉 [**点击直接下载 `pure-water-v2.1.0-release.apk`**](https://gitee.com/niub66666/pure-water/releases/download/v2.1.0/pure-water-v2.1.0-release.apk) | 已签名混淆 Release 包（约 1.8 MB，支持 Android 7.0 – 16） |
+| **🏷️ 最新正式标签** | 👉 [**查看 v2.1.0 发行说明**](https://gitee.com/niub66666/pure-water/releases/tag/v2.1.0) | 含 SHA-256 校验与完整变更记录 |
+
+> **安装提示**：下载 APK 后在手机文件管理中点击安装即可；如系统提示「未知来源应用」，允许本次安装。本应用仅支持 Android 端（API 24+，targetSdk 36），不收集定位、无广告、无第三方追踪。
+
+---
+
+## ✨ 核心特性与设计亮点
+
+### 🍎 Apple HIG 设计语言与极致手感
+- **克制纯净的层级关系**：遵循 Apple HIG 黄金法则——内容卡片采用纯粹浅灰画布（`#F2F2F7`）与纯白卡片（`#FFFFFF`）、深色模式采用纯正 OLED 黑（`#000000` + `#1C1C1E`），**Liquid Glass 仅用于悬浮胶囊底栏与顶部圆形控制钮**，彻底告别廉价糊玻璃与视觉噪音。
+- **精细排版与触感反馈**：全应用金额、时长、容量与倒计时均启用等宽数字（`tnum`）；交互配备弹簧物理缩放与轻触震动反馈；接水确认、消费电子凭证、设备管理与饮水目标均以 **iOS 风格圆角底部抽屉（Bottom Sheet）** 呈现。
+- **跨页实时接水灵动条**：接水进行中保持屏幕常亮；切到「统计」或「设置」时顶部自动浮现 Dynamic Island / Live Activity 风格实时状态条，轻点即可秒回接水台。
+
+### 💧 高频实用能力（为真实日常接水打造）
+- **Apple Wallet 蓝宝石余额卡 + 续航预测**：基于近 30 天消费均值自动估算「预计还可接约 N 次 / 约 M 天」，支持自定义低余额预警阈值（默认 ≤ ¥2.00）。
+- **Apple Health 今日饮水进度环**：按学校直饮水/开水单价实时折算估算水量，可视化展示每日饮水目标（支持 1000–3000 mL 快捷设定）与连续饮水打卡天数。
+- **扫码识别即接水**：扫描饮水机二维码后自动保存设备并直达接水确认抽屉，省去回列表寻找的步骤；支持设备自定义别名、置顶常用主设备与历史使用统计。
+- **可交互消费统计与账单导出**：
+  - iOS 滑动分段筛选：**今日 / 近7天 / 本月 / 本年 / 全部**，展示本月相对上月环比省/增提示与高频接水时段洞察；
+  - **可点按近 7 天柱状图**：点击任意日期查看当天详情，并支持在「花费 (¥)」与「水量 (L)」视图间切换；
+  - **多维检索 + 无权限导出**：按设备点击联动筛选、关键词搜索设备名/别名/订单号，支持一键分享电子收据/消费简报，或通过 Android 原生 SAF **导出 UTF-8 BOM CSV 账单文件**（Excel / Numbers / WPS 直接打开不乱码）。
+
+### 🛡️ 资金安全、断线恢复与隐私红线
+- **先享后付（小额免密）按账号显式授权**：默认关闭，仅在用户主动确认后为当前账号开启；积分抵扣可随时开关。
+- **结算幂等闸门（`SettlementGate`）**：提交结算前先落盘尝试标记；结果不明时绝不重复提交，仅提供只读核对；已取得账单编号时直接复用读取详情。
+- **中断恢复与防误判**：启动/断网/取消等待不误判为已停水；重开恢复轮询继承已接水时长，且先观测设备状态再判超时；弱证据路径附 90 秒自动结算倒计时与机旁确认提醒。
+- **硬件级凭证加密**：Token 使用 Android Keystore AES-GCM 加密存储并支持密钥损坏自愈；移除网络日志拦截器与广告/定位接口，仅直连 `userapi.qiekj.com`。
+
+---
+
+## 🛠️ 开发者快速构建
+
+环境要求：JDK 17 或 JDK 21、Android SDK 36、Gradle 8.11.1（Wrapper 自带）、AGP 8.10.1。
 
 ```sh
-# 环境：JDK 17、Android SDK 36、Gradle 8.11.1（wrapper 自带）、AGP 8.10.1
+# macOS / Linux
 bash ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
 ```
 
-Windows PowerShell 可用 `./gradlew.bat :app:testDebugUnitTest :app:lintDebug :app:assembleDebug`。
+```powershell
+# Windows PowerShell
+.\gradlew.bat :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+```
 
-产物：
-
-| 类型 | 路径 | 说明 |
+| 产物 | 路径 | 说明 |
 | --- | --- | --- |
-| Debug | `app/build/outputs/apk/debug/app-debug.apk` | applicationId 带 `.debug` 后缀，可与正式包共存 |
-| Release | `app/build/outputs/apk/release/app-release.apk` | 已混淆 + 资源压缩 + 签名 |
+| Debug APK | `app/build/outputs/apk/debug/app-debug.apk` | `applicationId` 带 `.debug` 后缀，可与正式版共存 |
+| Release APK | `app/build/outputs/apk/release/app-release.apk` | R8 混淆 + 资源压缩 + Release 签名 |
 
-最低支持 Android 7.0（API 24），targetSdk 36。
+### Release 签名配置
 
-## 签名
-
-Release 签名读取仓库根目录的 `keystore.properties`（不存在时回落到环境变量，再没有则退回 debug 签名，保证构建不会因缺密钥而失败）：
+Release 构建优先读取仓库根目录的 `keystore.properties`（或环境变量 `PW_STORE_FILE` / `PW_STORE_PASSWORD` / `PW_KEY_ALIAS` / `PW_KEY_PASSWORD`）；未配置时默认回退 debug 签名（设置 `PW_REQUIRE_RELEASE_SIGNING=true` 可强制阻断未签名正式构建）。
 
 ```properties
 storeFile=pure-water-release.jks
@@ -31,86 +71,52 @@ keyAlias=purewater
 keyPassword=...
 ```
 
-仓库**不包含任何签名密钥**（`keystore.properties` 与 `*.jks` 均被 `.gitignore` 排除）。自己打包 release 前先本地生成一份：
+> 仓库**不包含任何密钥文件**（`keystore.properties` 与 `*.jks` 均在 `.gitignore` 中忽略）。自建密钥示例：
+> ```sh
+> keytool -genkeypair -v -keystore my-release.jks -storetype PKCS12 \
+>   -keyalg RSA -keysize 2048 -validity 10000 -alias mykey
+> ```
 
-```sh
-keytool -genkeypair -v -keystore my-release.jks -storetype PKCS12 \
-  -keyalg RSA -keysize 2048 -validity 10000 -alias mykey
-```
+---
 
-`keystore.properties` 与 `*.jks` 已加入 `.gitignore`，不会被误提交。
+## ❓ 接水中断时怎么办
 
-## 接水中断时怎么办
+- **启动超时 / 取消等待**：启动设备前已保存本地会话，不会误记为已停水。请在机旁或官方客户端核对；「我已核对，解除」仅清除本机提醒，不控制设备。
+- **补结算与只读核对**：仅当应用已确认停水、取得订单号且确认未提交结算时才提供「补结算」；结算结果不明时仅可「核对订单」，不会重复扣款；已取得账单编号时「读取账单」不会再次提交结算。
+- **写盘异常兜底**：订单写盘失败会明确提示并在本次运行内暂存内存快照，存储恢复后可在统计页同步服务端历史。
 
-- 启动设备前先保存本地会话。如果启动请求超时、取消或未取得订单号，不会把它记作已停水。请在设备旁或官方客户端核对；「解除提醒」只清理本地记录，不控制设备。
-- 只有 App 已记录停水状态、取得订单号，且确认还未提交结算时，才提供「补结算」。结算请求结果未知，或升级前留下的会话没有提交记录时，请先到官方客户端核对。已取得账单编号时可以继续读取详情，不会再次提交；查到最近订单也不代表该订单已经支付。
-- 免密支付授权按账号记录。升级后不会沿用旧版的全局开关；如有需要，请在当前账号重新确认。关闭开关不会解除已在支付平台开通的协议。
-- 如果订单写盘失败，应用会提示失败并在本次运行内保留待写记录。退出应用可能丢失尚未落盘的记录，可在存储恢复后同步服务端订单。
+---
 
-## v2.1.0 相比 v2.0.0 改了什么
+## 📂 项目目录结构
 
-### 接水与结算可靠性
-- **结算幂等闸门（`SettlementGate`）与 `localId` 会话隔离**：提交结算前先落盘尝试标记；结算结果不明时不重复提交，仅提供只读核对；已取得账单编号时直接复用并重新读取详情。
-- **中断与重启恢复加固**：启动/断网/取消等待不再把会话误判为已停水；重启恢复轮询时按 `startedAt` 继承已接水时长，且先观测一次停水状态再判定 10 分钟超时；接水期间保持屏幕常亮，结算中禁止误点「停止等待」。
-- **弱证据与账单阶段可见**：接入 `PourMonitor.isWeakEvidence()` 弱证据提示、90 秒自动结算倒计时与 `LoadingDetail` 账单生成阶段。
-
-### 安全与数据健壮性
-- **免密授权按账号隔离**：`afterPayConsented` 仅属于确认它的账号，不再沿用旧版全局开关；统一 `TokenStore.LEGACY_SCOPE` 常量。
-- **Keystore 自愈与凭证缓存**：`TokenStore` 增加内存缓存避免重复主线程/跨进程解密，密钥因系统升级失效时自动删旧重建；`CrashGuard` 补充脱敏 `cause` 链。
-- **订单解析与统计修复**：`order/list` 复用 `LenientTypeAdapterFactory` 逐行容错，单行脏数据不打断同步；写盘失败提示并保留内存待写快照；「设备分布」合并本地 `goodsId` 与同步 `machineName` 记录并展示别名；水价存储消除 `Float` 精度漂移。
-
-### 体验与工程化
-- 修复 `LiquidGlassButton` 禁用态透明度覆盖与深色模式高光过亮；会话卡片改用 `FlowRow` 并为「解除提醒」增加二次确认；优化短信验证码正则提取与防重提交；扫码无权限页补充返回拦截；应用内切换深浅主题同步系统状态栏反色。
-- 收缩 ProGuard/R8 规则至 DTO 模型类（Release APK 仅约 1.8 MB）；清理无用资源、Lint 路径残留与编译告警；CI 接入 Gradle 缓存；JVM 单元测试扩充至 13 个套件 / 74 项用例。
-
-## v2.0.0 相比 v1.9.0 改了什么
-
-### 资金与合规（原来是「静默扣款」）
-- **先享后付（小额免密）改为显式授权**：默认关闭。用户必须在接水确认面板或设置页主动打开，App 才会调用 `payChannelRoute/addUserAfterPayChannel`。原版每次接水都静默申请。
-- **积分抵扣可关闭**：下单不再硬编码携带 `promotionType=8`，由用户开关决定。
-- **位置风控不再伪装**：`phoneBrand` / `User-Agent` 等指纹项集中到 `ApiConfig` 并注明「这是未验证的服务端要求，不是安全措施」；不申请定位权限、不上传经纬度。
-
-### 接水可靠性（原来会「锁死」）
-- **接水会话持久化**：`PourSession` 记录 `orderNo` / `skuId` / `startedAt` / 阶段。App 被杀、切后台后重启可以：
-  - 会话仍新鲜（15 分钟内）→ 自动恢复轮询；
-  - 已停水且确认未提交过结算 → 可手动补结算；
-  - 结算状态未知 → 只读同步最近订单，再到官方客户端核对支付状态。
-  原版只存了一个设备名，中断后既无法补结算，又会硬锁「开始接水」按钮。
-- **结束判定不再依赖未验证的 `identify`**：识别码缺失或不是订单号时走弱证据路径（连续 3 次非运行即结算），**绝不首轮判失败**；终态码交替时用连续次数兜底，不再活锁到 600 秒超时。结算始终使用本地订单号，弱证据不会导致错单。
-- **过期会话不再阻塞**：超过 15 分钟的会话仍可核对，但不挡新接水。过期不等于停水。
-
-### 数据健壮性（原来会「历史消失」）
-- **订单存储逐行容错**：坏行只丢自己；没有订单号的行才丢弃；时间解析失败改为标记 `timeUnknown` 并保留在「全部」范围。解析永不抛异常。
-- **同步保留本机详情**：同一订单保留本机已知的原价、抵扣和时长，并从服务端补上缺失的实付金额和时间。
-- **同步不再静默丢弃**：返回 `SyncReport(新增 / 跳过 / 时间未知)`，并在 UI 上说明。
-- **旧版本数据迁移**：登录 scope 迁移别名、扫码设备、默认设备；scope 加每设备随机盐。
-
-### 体验
-- 接水面板用「阶段清单 + 转圈」替换伪造的进度条；「机旁确认」有 90 秒自动继续说明。
-- 下拉刷新、空态与错误态区分、设备「使用中」标记、扫码设备可删除、余额显示「更新于 HH:mm」。
-- 订单明细支持复制订单号、展示原价/抵扣/时长与「时间未知」标记。
-- 主题新增深水渐变，修复浅底白字对比度；按钮文字按强调色亮度自动选黑/白。
-- 登录页支持粘贴短信原文自动提取数字，填满 6 位自动提交。
-
-### 工程化
-- 恢复腾讯云 / 阿里云 Gradle 镜像（国内网络首轮解析不再超时）。
-- 显式声明 OkHttp 4.12.0，补上 Android 端遗漏的 `+` 表单编码修正（iOS 早已修）。
-- Lint 基线 + `abortOnError`；JVM 单元测试覆盖接水状态判定、异常结算恢复、订单容错写入、账号授权和消费统计。
-- 删除死代码：`LiquidGlassSegment`、`WaveGradientBar`、`userInfo` 接口、`AppError.readResolve`。
-
-## 已知限制
-
-- `identify` 字段语义未经真机验证（可能是订单号、设备号或 IMEI，也可能不返回）。当前实现对三种情况都做了兜底，但弱证据路径的真实表现需要实机确认。
-- 协议基于对官方客户端的抓包推断，平台改版后可能失效。
-
-## 目录
-
-```
+```text
 app/src/main/java/com/water/pure/
-├── data/          # 网络、存储、接水状态机、统计（纯函数部分可单测）
-├── ui/            # ViewModel、屏幕、组件、主题
+├── data/            # 网络协议、Keystore 加密存储、接水状态机与结算幂等闸门、统计核心
+├── domain/          # 纯函数洞察引擎（今日饮水环、余额续航、习惯分析）、账单检索与 CSV/凭证导出
+├── ui/
+│   ├── designsystem/# Apple HIG 视觉组件库（悬浮 Liquid Glass 底栏、滑动分段器、饮水环、交互图表）
+│   ├── theme/       # 浅色/OLED 深色语义色板、等宽数字排版与同心圆角规范
+│   ├── component/   # 实时接水活动面板、电子收据与全套 iOS 底部抽屉
+│   ├── screen/      # 首页、统计、设置、登录、扫码页
+│   └── MainViewModel.kt
+├── util/            # 线程安全日期/时长格式化、短信验证码正则提取
 └── MainActivity.kt
-app/src/test/       # JVM 单元测试
+app/src/test/        # 纯 JVM 单元测试（状态机、结算闸门、容错编解码、洞察与导出全覆盖）
 ```
+
+---
+
+## 📋 版本演进摘要
+
+- **本次全量体验与架构重构（待发版）**：以 Apple HIG & iOS 26 Liquid Glass 设计规范全面重写前端 UI（悬浮胶囊底栏、Wallet 余额卡、Health 饮水环、可交互 7 天趋势图、iOS 分组设置、全套底部抽屉与跨页实时灵动条）；新增每日饮水目标、低余额预警、余额续航预测、扫码直达接水、账单搜索/设备联动筛选、电子凭证分享及 SAF 无权限 CSV 导出；补充领域层纯函数单元测试。
+- **v2.1.0**：引入 `SettlementGate` 结算幂等闸门与 `localId` 会话隔离、账号级免密隔离、Keystore 自愈与内存缓存、弱证据与 90 秒自动结算倒计时、逐行容错订单列表解析、收缩 R8 规则（Release 包约 1.8 MB）。
+- **v2.0.0**：先享后付改为显式授权、积分抵扣可关闭、接水会话持久化与断线补结算、订单存储逐行容错、不采集定位与零广告。
+
+---
+
+## ⚠️ 已知限制与声明
+
+- 协议基于公开抓包推断，若平台接口调整可能导致部分功能失效；`identify` 字段语义在不同设备上可能存在差异，当前已对强/弱证据路径做全面兜底。
+- 本项目与官方「胖乖生活」无任何关联，仅供学习交流，遵循 MIT 协议开源。
 
 社区来源信息保留供维护者核查：[qiekj](https://github.com/3ryng1um/qiekj) · [qiekj-android](https://github.com/wzs0512/qiekj-android)

@@ -14,6 +14,7 @@ object Stats {
 
     enum class Range(val label: String) {
         TODAY("今日"),
+        WEEK("近7天"),
         MONTH("本月"),
         YEAR("本年"),
         ALL("全部"),
@@ -45,6 +46,11 @@ object Stats {
         val cal = Calendar.getInstance().apply { timeInMillis = now }
         val start = when (range) {
             Range.TODAY -> cal.apply {
+                set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+            }.timeInMillis
+            Range.WEEK -> cal.apply {
+                add(Calendar.DAY_OF_YEAR, -6)
                 set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0)
                 set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
             }.timeInMillis
@@ -147,8 +153,13 @@ object Stats {
             .sortedByDescending { it.count }
     }
 
-    /** 最近 7 天每日消费，用于趋势图 */
-    fun last7Days(records: List<OrderRecord>, now: Long = System.currentTimeMillis()): List<DayStat> {
+    /** 最近 7 天每日消费与水量，用于趋势图 */
+    fun last7Days(
+        records: List<OrderRecord>,
+        now: Long = System.currentTimeMillis(),
+        normalRate: Double = SettingsStore.DEFAULT_NORMAL_PRICE.toString().toDouble(),
+        hotRate: Double = SettingsStore.DEFAULT_HOT_PRICE.toString().toDouble(),
+    ): List<DayStat> {
         val cal = Calendar.getInstance()
         val days = (6 downTo 0).map { offset ->
             cal.timeInMillis = now
@@ -159,11 +170,16 @@ object Stats {
             }.timeInMillis
             val end = (cal.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, 1) }.timeInMillis
             val dayRecords = records.filter { !it.timeUnknown && it.completedAt in start until end }
+            val liters = dayRecords.mapNotNull { record ->
+                val rate = if (SettingsStore.isHotWater(record.goodsName)) hotRate else normalRate
+                BillingValues.estimatedLiters(record.originPrice, rate)
+            }.sum()
             DayStat(
                 startMillis = start,
                 label = String.format(Locale.ROOT, "%d/%d", cal.get(Calendar.MONTH) + 1, cal.get(Calendar.DAY_OF_MONTH)),
                 count = dayRecords.size,
                 totalYuan = dayRecords.mapNotNull { it.paidYuan }.sum(),
+                estimatedLiters = liters,
             )
         }
         return days
@@ -182,5 +198,6 @@ object Stats {
         val label: String,
         val count: Int,
         val totalYuan: Double,
+        val estimatedLiters: Double = 0.0,
     )
 }
